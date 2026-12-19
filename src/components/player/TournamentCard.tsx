@@ -11,7 +11,7 @@ interface TournamentCardProps {
   onSelect: (t: Tournament) => void;
 }
 
-export const TournamentCard: React.FC<TournamentCardProps> = ({
+export const TournamentCard: React.FC<TournamentCardProps> = React.memo(({
   tournament,
   nowMs,
   isRegistered,
@@ -28,7 +28,7 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
       onClick={() => onSelect(tournament)}
       className="group bg-[#111115] border border-zinc-800/90 hover:border-orange-500/60 hover:shadow-xl hover:shadow-orange-950/25 rounded-2xl overflow-hidden transition-all duration-200 cursor-pointer flex flex-col"
     >
-      <div className="relative aspect-[16/9] w-full overflow-hidden bg-zinc-900">
+      <div className="relative h-24 sm:h-28 w-full overflow-hidden bg-zinc-900">
         <SafeImage
           src={tournament.bannerUrl}
           alt={tournament.title}
@@ -163,4 +163,4 @@ export const TournamentCard: React.FC<TournamentCardProps> = ({
       </div>
     </article>
   );
-};
+});

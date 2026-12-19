@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck } from 'lucide-react';
+import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   DEFAULT_DEPOSIT_NOTE,
@@ -10,19 +10,20 @@ import {
   DEFAULT_UPI_PAYEE,
   DEFAULT_WHATSAPP_MESSAGE,
   DEFAULT_WHATSAPP_NUMBER,
+  SIGNUP_BONUS_AMOUNT,
 } from './lib/constants';
 import { showPhoneNotification } from './lib/phoneNotifications';
 import {
   ensureUserDocuments,
+  getEffectiveSignupBonus,
+  invalidatePublicCache,
   isUserAdminEmail,
-  loadAnnouncements,
   loadPlatformConfig,
   loadPlayerData,
   loadPublicLeaderboard,
   loadTournaments,
 } from './lib/firestoreService';
 import type {
-  Announcement,
   AppNotification,
   LeaderboardEntry,
   PlatformConfig,
@@ -44,23 +45,67 @@ import { ToastStack, type ToastMessage } from './components/Toast';
 import { WhatsAppWidget } from './components/WhatsAppWidget';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { HomeView } from './components/player/HomeView';
-import { TournamentsView } from './components/player/TournamentsView';
-import { MyMatchesView } from './components/player/MyMatchesView';
-import { WalletView } from './components/player/WalletView';
-import { ProfileView } from './components/player/ProfileView';
 import { TournamentDetailModal } from './components/player/TournamentDetailModal';
-import { LeaderboardView } from './components/player/LeaderboardView';
-import { ReferralsView } from './components/player/ReferralsView';
-import { NotificationsView } from './components/player/NotificationsView';
-import { SupportView } from './components/player/SupportView';
-import { AiAssistantView } from './components/player/AiAssistantView';
-import { LegalComplianceView } from './components/player/LegalComplianceView';
-import { AdminDashboard } from './components/admin/AdminDashboard';
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch {
+      await new Promise((r) => setTimeout(r, 400));
+      return await factory();
+    }
+  });
+}
+
+const TournamentsView = lazyWithRetry(() =>
+  import('./components/player/TournamentsView').then((m) => ({ default: m.TournamentsView }))
+);
+const MyMatchesView = lazyWithRetry(() =>
+  import('./components/player/MyMatchesView').then((m) => ({ default: m.MyMatchesView }))
+);
+const WalletView = lazyWithRetry(() =>
+  import('./components/player/WalletView').then((m) => ({ default: m.WalletView }))
+);
+const ProfileView = lazyWithRetry(() =>
+  import('./components/player/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const LeaderboardView = lazyWithRetry(() =>
+  import('./components/player/LeaderboardView').then((m) => ({ default: m.LeaderboardView }))
+);
+const ReferralsView = lazyWithRetry(() =>
+  import('./components/player/ReferralsView').then((m) => ({ default: m.ReferralsView }))
+);
+const NotificationsView = lazyWithRetry(() =>
+  import('./components/player/NotificationsView').then((m) => ({ default: m.NotificationsView }))
+);
+const SupportView = lazyWithRetry(() =>
+  import('./components/player/SupportView').then((m) => ({ default: m.SupportView }))
+);
+const AiAssistantView = lazyWithRetry(() =>
+  import('./components/player/AiAssistantView').then((m) => ({ default: m.AiAssistantView }))
+);
+const LegalComplianceView = lazyWithRetry(() =>
+  import('./components/player/LegalComplianceView').then((m) => ({ default: m.LegalComplianceView }))
+);
+const AdminDashboard = lazyWithRetry(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+
+const ViewFallback = () => (
+  <div className="min-h-[240px] flex items-center justify-center text-xs text-zinc-400">
+    Loading...
+  </div>
+);
 
 const INITIAL_CONFIG: PlatformConfig = {
   whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
   whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
   referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+  signupBonusEnabled: true,
+  signupBonusAmount: SIGNUP_BONUS_AMOUNT,
   paidTournamentsEnabled: true,
   cashPrizesEnabled: true,
   upiId: DEFAULT_UPI_ID,
@@ -106,12 +151,16 @@ function AppContent() {
   const [adminCheckDone, setAdminCheckDone] = useState(false);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
+  const openAuth = useCallback((mode: 'signin' | 'signup' = 'signin') => {
+    setAuthInitialMode(mode);
+    setAuthOpen(true);
+  }, []);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [config, setConfig] = useState<PlatformConfig>(INITIAL_CONFIG);
 
@@ -130,16 +179,15 @@ function AppContent() {
     }, 4500);
   }, []);
 
-  const refreshPublic = useCallback(async () => {
+  const refreshPublic = useCallback(async (force = false) => {
     try {
-      const [tList, aList, lbList, cfg] = await Promise.all([
-        loadTournaments(),
-        loadAnnouncements(),
-        loadPublicLeaderboard(),
-        loadPlatformConfig(),
+      if (force) invalidatePublicCache();
+      const [tList, lbList, cfg] = await Promise.all([
+        loadTournaments(force),
+        loadPublicLeaderboard(force),
+        loadPlatformConfig(force),
       ]);
       setTournaments(tList);
-      setAnnouncements(aList);
       setLeaderboard(lbList);
       setConfig(cfg);
     } catch {
@@ -172,12 +220,19 @@ function AppContent() {
         email: user.email,
         emailVerified: user.emailVerified,
         displayName: user.displayName,
+        phoneNumber: user.phoneNumber,
       });
       setProfile(ensured.publicProfile);
       setPrivateUser(ensured.privateUser);
       setWallet(ensured.wallet);
       setIsAdmin(ensured.isAdmin || verifiedOwner);
       setAdminCheckDone(true);
+      if (ensured.signupBonusAwarded && (ensured.signupBonusAmount ?? 0) > 0) {
+        notify(
+          `Welcome! ₹${ensured.signupBonusAmount} automatic signup bonus added directly to your Deposit wallet!`,
+          'success'
+        );
+      }
 
       const pData = await loadPlayerData(user.uid);
       setRegistrations(pData.registrations);
@@ -213,7 +268,7 @@ function AppContent() {
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
         setNowMs(Date.now());
       }
-    }, 1000);
+    }, 15_000);
     return () => clearInterval(timer);
   }, [refreshPublic]);
 
@@ -263,7 +318,7 @@ function AppContent() {
     const q = query(
       collection(db, 'notifications'),
       where('userId', '==', fbUser.uid),
-      limit(40)
+      limit(25)
     );
 
     const unsub = onSnapshot(
@@ -307,6 +362,8 @@ function AppContent() {
     () => notifications.filter((n) => !n.read).length,
     [notifications]
   );
+
+  const effectiveSignupBonus = useMemo(() => getEffectiveSignupBonus(config), [config]);
 
   const myResults = useMemo(
     () => (profile ? leaderboard.filter((l) => l.userId === profile.uid || l.freeFireUid === profile.freeFireUid) : []),
@@ -390,16 +447,18 @@ function AppContent() {
       );
     }
     return (
-      <>
+      <ErrorBoundary>
         <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
-        <AdminDashboard
-          config={config}
-          aiConfigured={aiConfigured}
-          onExit={exitAdminRoute}
-          onPlatformRefresh={refreshPublic}
-          onNotify={notify}
-        />
-      </>
+        <Suspense fallback={<div className="min-h-screen bg-[#09090B] flex items-center justify-center text-sm text-zinc-400">Loading Admin Panel...</div>}>
+          <AdminDashboard
+            config={config}
+            aiConfigured={aiConfigured}
+            onExit={exitAdminRoute}
+            onPlatformRefresh={() => refreshPublic(true)}
+            onNotify={notify}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -518,121 +577,147 @@ function AppContent() {
               <button
                 type="button"
                 disabled={!authReady}
-                onClick={() => setAuthOpen(true)}
-                className="h-9 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                onClick={() => openAuth(effectiveSignupBonus > 0 ? 'signup' : 'signin')}
+                className="h-9 px-3.5 sm:px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
-                Sign In
+                {effectiveSignupBonus > 0 ? `Sign Up (+₹${effectiveSignupBonus})` : 'Sign In'}
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-28 md:pb-14">
-        {subView === 'leaderboard' && (
-          <LeaderboardView entries={leaderboard} onBack={() => setSubView(null)} />
-        )}
-        {subView === 'referrals' && (
-          <ReferralsView
-            profile={profile}
-            referrals={referrals}
-            rewardAmount={config.referralRewardAmount}
-            onBack={() => setSubView(null)}
-            onRequireAuth={() => setAuthOpen(true)}
-            onRefresh={() => refreshPlayer(fbUser)}
-            onNotify={notify}
-          />
-        )}
-        {subView === 'notifications' && (
-          <NotificationsView
-            notifications={notifications}
-            onBack={() => setSubView(null)}
-            onRefresh={() => refreshPlayer(fbUser)}
-            onNotify={notify}
-          />
-        )}
-        {subView === 'support' && (
-          <SupportView
-            profile={profile}
-            tickets={tickets}
-            whatsappNumber={config.whatsappNumber}
-            whatsappMessage={config.whatsappDefaultMessage}
-            onBack={() => setSubView(null)}
-            onRequireAuth={() => setAuthOpen(true)}
-            onRefresh={() => refreshPlayer(fbUser)}
-            onNotify={notify}
-          />
-        )}
-        {subView === 'ai' && (
-          <AiAssistantView
-            tournaments={tournaments}
-            aiConfigured={aiConfigured}
-            onBack={() => setSubView(null)}
-          />
-        )}
-        {subView === 'legal' && (
-          <LegalComplianceView config={config} onBack={() => setSubView(null)} />
-        )}
+      {/* Top Screen Signup Reward Strip (visible on all pages when signed out & bonus active) */}
+      {!fbUser && effectiveSignupBonus > 0 && (
+        <div className="bg-gradient-to-r from-[#A3FF12]/15 via-[#111115] to-orange-500/15 border-b border-[#A3FF12]/35">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Gift className="w-4 h-4 text-[#A3FF12] shrink-0" />
+              <p className="text-xs sm:text-sm font-semibold text-zinc-100 leading-snug">
+                Sign Up Reward:{' '}
+                <span className="text-[#A3FF12] font-bold">₹{effectiveSignupBonus} FREE</span>{' '}
+                <span className="text-zinc-300 font-normal">direct Deposit wallet-e add hobe!</span>
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!authReady}
+              onClick={() => openAuth('signup')}
+              className="h-8 px-3.5 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs whitespace-nowrap cursor-pointer transition-colors"
+            >
+              Sign Up (+₹{effectiveSignupBonus})
+            </button>
+          </div>
+        </div>
+      )}
 
-        {!subView && activeTab === 'home' && (
-          <HomeView
-            tournaments={tournaments}
-            announcements={announcements}
-            leaderboard={leaderboard}
-            registeredIds={registeredIds}
-            nowMs={nowMs}
-            onSelectTournament={setSelectedTournament}
-            onNavigateTab={goTab}
-            onOpenSubView={openSubView}
-          />
-        )}
-        {!subView && activeTab === 'tournaments' && (
-          <TournamentsView
-            tournaments={tournaments}
-            registeredIds={registeredIds}
-            nowMs={nowMs}
-            onSelectTournament={setSelectedTournament}
-          />
-        )}
-        {!subView && activeTab === 'matches' && (
-          <MyMatchesView
-            signedIn={Boolean(fbUser)}
-            registrations={registrations}
-            tournaments={tournaments}
-            myResults={myResults}
-            nowMs={nowMs}
-            onRequireAuth={() => setAuthOpen(true)}
-            onSelectTournament={setSelectedTournament}
-            onNotify={notify}
-          />
-        )}
-        {!subView && activeTab === 'wallet' && (
-          <WalletView
-            signedIn={Boolean(fbUser)}
-            profile={profile}
-            wallet={wallet}
-            config={config}
-            transactions={transactions}
-            withdrawals={withdrawals}
-            onRequireAuth={() => setAuthOpen(true)}
-            onRefresh={() => refreshPlayer(fbUser)}
-            onNotify={notify}
-          />
-        )}
-        {!subView && activeTab === 'profile' && (
-          <ProfileView
-            signedIn={Boolean(fbUser)}
-            profile={profile}
-            privateUser={privateUser}
-            isAdmin={isAdmin}
-            unreadNotifications={unreadNotifications}
-            onRequireAuth={() => setAuthOpen(true)}
-            onOpenSubView={openSubView}
-            onRefresh={() => refreshPlayer(fbUser)}
-            onNotify={notify}
-          />
-        )}
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-28 md:pb-14">
+        <Suspense fallback={<ViewFallback />}>
+          {subView === 'leaderboard' && (
+            <LeaderboardView entries={leaderboard} onBack={() => setSubView(null)} />
+          )}
+          {subView === 'referrals' && (
+            <ReferralsView
+              profile={profile}
+              referrals={referrals}
+              rewardAmount={config.referralRewardAmount}
+              onBack={() => setSubView(null)}
+              onRequireAuth={() => setAuthOpen(true)}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
+          {subView === 'notifications' && (
+            <NotificationsView
+              notifications={notifications}
+              onBack={() => setSubView(null)}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
+          {subView === 'support' && (
+            <SupportView
+              profile={profile}
+              tickets={tickets}
+              whatsappNumber={config.whatsappNumber}
+              whatsappMessage={config.whatsappDefaultMessage}
+              onBack={() => setSubView(null)}
+              onRequireAuth={() => setAuthOpen(true)}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
+          {subView === 'ai' && (
+            <AiAssistantView
+              tournaments={tournaments}
+              aiConfigured={aiConfigured}
+              onBack={() => setSubView(null)}
+            />
+          )}
+          {subView === 'legal' && (
+            <LegalComplianceView config={config} onBack={() => setSubView(null)} />
+          )}
+
+          {!subView && activeTab === 'home' && (
+            <HomeView
+              tournaments={tournaments}
+              leaderboard={leaderboard}
+              registeredIds={registeredIds}
+              nowMs={nowMs}
+              onSelectTournament={setSelectedTournament}
+              onNavigateTab={goTab}
+              onOpenSubView={openSubView}
+            />
+          )}
+          {!subView && activeTab === 'tournaments' && (
+            <TournamentsView
+              tournaments={tournaments}
+              registeredIds={registeredIds}
+              nowMs={nowMs}
+              onSelectTournament={setSelectedTournament}
+            />
+          )}
+          {!subView && activeTab === 'matches' && (
+            <MyMatchesView
+              signedIn={Boolean(fbUser)}
+              registrations={registrations}
+              tournaments={tournaments}
+              myResults={myResults}
+              nowMs={nowMs}
+              onRequireAuth={() => setAuthOpen(true)}
+              onSelectTournament={setSelectedTournament}
+              onNotify={notify}
+            />
+          )}
+          {!subView && activeTab === 'wallet' && (
+            <WalletView
+              signedIn={Boolean(fbUser)}
+              profile={profile}
+              wallet={wallet}
+              config={config}
+              transactions={transactions}
+              withdrawals={withdrawals}
+              signupBonusAmount={effectiveSignupBonus}
+              onRequireAuth={() => setAuthOpen(true)}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
+          {!subView && activeTab === 'profile' && (
+            <ProfileView
+              signedIn={Boolean(fbUser)}
+              profile={profile}
+              privateUser={privateUser}
+              isAdmin={isAdmin}
+              unreadNotifications={unreadNotifications}
+              onRequireAuth={() => setAuthOpen(true)}
+              onOpenSubView={openSubView}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
+        </Suspense>
       </main>
 
       {/* Quiet Desktop Footer */}
@@ -700,6 +785,8 @@ function AppContent() {
         open={authOpen}
         onClose={() => setAuthOpen(false)}
         onNotify={notify}
+        signupBonusAmount={effectiveSignupBonus}
+        initialMode={authInitialMode}
       />
       <TournamentDetailModal
         tournament={selectedTournament}

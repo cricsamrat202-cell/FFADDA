@@ -588,26 +588,28 @@ export const AdminKillTracker: React.FC<AdminKillTrackerProps> = ({
   );
   const dirtyCount = useMemo(() => rows.filter((r) => r.dirty).length, [rows]);
 
-  const filteredSheetRows = rows.filter((r) => {
+  const filteredSheetRows = useMemo(() => {
     const q = sheetSearch.trim().toLowerCase();
-    return (
-      !q ||
-      r.ign.toLowerCase().includes(q) ||
-      r.freeFireUid.includes(q) ||
-      (r.teamName || '').toLowerCase().includes(q) ||
-      String(r.slotNumber || '').includes(q)
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        (r.ign || '').toLowerCase().includes(q) ||
+        (r.freeFireUid || '').includes(q) ||
+        (r.teamName || '').toLowerCase().includes(q) ||
+        String(r.slotNumber || '').includes(q)
     );
-  });
+  }, [rows, sheetSearch]);
 
-  const filteredStats = playerStats.filter((p) => {
+  const filteredStats = useMemo(() => {
     const q = statsSearch.trim().toLowerCase();
-    return (
-      !q ||
-      p.ign.toLowerCase().includes(q) ||
-      p.freeFireUid.includes(q) ||
-      p.entries.some((e) => e.tournamentTitle.toLowerCase().includes(q))
+    if (!q) return playerStats;
+    return playerStats.filter(
+      (p) =>
+        (p.ign || '').toLowerCase().includes(q) ||
+        (p.freeFireUid || '').includes(q) ||
+        p.entries.some((e) => (e.tournamentTitle || '').toLowerCase().includes(q))
     );
-  });
+  }, [playerStats, statsSearch]);
 
   const activeWalletObj = walletTarget ? walletByUid.get(walletTarget.userId) : undefined;
   const activeBucketBal = activeWalletObj ? Number(activeWalletObj[wBucket] || 0) : 0;

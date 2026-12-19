@@ -1,14 +1,10 @@
 import React, { useState } from 'react';
-import { BellRing, Send, Megaphone, Info, Trash2 } from 'lucide-react';
-import { doc, deleteDoc } from 'firebase/firestore';
-import { db } from '../../firebase';
-import type { Announcement, AppNotification, PrivateUser } from '../../types';
-import { formatDateTime } from '../../lib/constants';
-import { adminBroadcastNotification, logAudit } from '../../lib/firestoreService';
+import { BellRing, Send, Info } from 'lucide-react';
+import type { AppNotification, PrivateUser } from '../../types';
+import { adminBroadcastNotification } from '../../lib/firestoreService';
 
 interface AdminBroadcastPanelProps {
   users: PrivateUser[];
-  announcements?: Announcement[];
   onRefresh: () => Promise<void>;
   onPlatformRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
@@ -48,34 +44,15 @@ const TEMPLATES: Array<{
 
 export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   users,
-  announcements = [],
   onRefresh,
   onPlatformRefresh,
   onNotify,
 }) => {
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
-  const [category, setCategory] = useState<AppNotification['category']>('announcement');
-  const [alsoAnnounce, setAlsoAnnounce] = useState(true);
+  const [category, setCategory] = useState<AppNotification['category']>('match');
   const [sending, setSending] = useState(false);
   const [lastResult, setLastResult] = useState<string>('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-
-  const handleDeleteAnnouncement = async (a: Announcement) => {
-    setDeletingId(a.id);
-    try {
-      await deleteDoc(doc(db, 'announcements', a.id));
-      await logAudit('config_action', 'Deleted Announcement', a.id, `Deleted announcement "${a.title}".`);
-      setConfirmDeleteId(null);
-      await Promise.all([onRefresh(), onPlatformRefresh()]);
-      onNotify('Announcement deleted.', 'info');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Could not delete announcement.', 'error');
-    } finally {
-      setDeletingId(null);
-    }
-  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +68,7 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
         message,
         category,
         users.map((u) => u.uid),
-        alsoAnnounce
+        false
       );
       setLastResult(`Sent "${title.trim()}" to ${count} player(s).`);
       setTitle('');
@@ -167,11 +144,11 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
                 onChange={(e) => setCategory(e.target.value as AppNotification['category'])}
                 className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100"
               >
-                <option value="announcement">Announcement</option>
                 <option value="room">Room Alert</option>
                 <option value="match">Match Update</option>
                 <option value="result">Results</option>
                 <option value="wallet">Wallet / Bonus</option>
+                <option value="announcement">General Alert</option>
               </select>
             </label>
           </div>
@@ -190,16 +167,7 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
             <span className="text-[10px] text-zinc-500">{message.length}/500 characters</span>
           </label>
 
-          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={alsoAnnounce}
-              onChange={(e) => setAlsoAnnounce(e.target.checked)}
-              className="accent-[#A3FF12] w-4 h-4"
-            />
-            <Megaphone className="w-3.5 h-3.5 text-orange-400" />
-            Also post this message in Home Announcements
-          </label>
+
 
           <button
             type="submit"
@@ -251,61 +219,6 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
         </div>
       </div>
 
-      {/* Published Announcements with Delete Option */}
-      {announcements.length > 0 && (
-        <div className="space-y-3 pt-2 border-t border-zinc-800/80">
-          <h3 className="text-lg font-display font-bold text-zinc-100">
-            Published Announcements ({announcements.length})
-          </h3>
-          <div className="space-y-2.5">
-            {announcements.map((a) => (
-              <div
-                key={a.id}
-                className="bg-[#111115] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-start justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[11px] text-orange-400">
-                    {a.tag} · {formatDateTime(a.createdAt)}
-                  </p>
-                  <p className="text-sm font-semibold text-zinc-100">{a.title}</p>
-                  <p className="text-xs text-zinc-400 mt-0.5 break-words">{a.body}</p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {confirmDeleteId === a.id ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={deletingId === a.id}
-                        onClick={() => void handleDeleteAnnouncement(a)}
-                        className="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-xs inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        {deletingId === a.id ? 'Deleting...' : 'Yes, Delete'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="h-8 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(a.id)}
-                      className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-300 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Delete
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

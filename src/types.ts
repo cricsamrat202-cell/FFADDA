@@ -17,6 +17,7 @@ export type TransactionType =
   | 'entry_fee'
   | 'prize_win'
   | 'referral_bonus'
+  | 'signup_bonus'
   | 'refund';
 
 export type SecurityCheckStatus =
@@ -205,16 +206,6 @@ export interface SupportRequest {
   updatedAt?: unknown;
 }
 
-export interface Announcement {
-  id: string;
-  title: string;
-  body: string;
-  tag: 'Notice' | 'Tournament' | 'Update' | 'Compliance';
-  pinned: boolean;
-  createdBy: string;
-  createdAt?: unknown;
-}
-
 export interface SecurityAuditLog {
   id: string;
   actorId: string;
@@ -273,6 +264,8 @@ export interface PlatformConfig {
   whatsappNumber: string;
   whatsappDefaultMessage: string;
   referralRewardAmount: number;
+  signupBonusEnabled?: boolean;
+  signupBonusAmount?: number;
   paidTournamentsEnabled: boolean;
   cashPrizesEnabled: boolean;
   upiId?: string;
@@ -308,7 +301,6 @@ export type AdminSection =
   | 'players'
   | 'results'
   | 'broadcast'
-  | 'announcements'
   | 'support'
   | 'referrals'
   | 'ai'

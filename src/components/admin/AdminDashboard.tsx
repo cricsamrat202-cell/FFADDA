@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   LayoutDashboard,
@@ -7,7 +7,6 @@ import {
   Wallet as WalletIcon,
   Users,
   Trophy,
-  Megaphone,
   HelpCircle,
   Gift,
   Bot,
@@ -29,20 +28,10 @@ import {
   Download,
   Clock,
 } from 'lucide-react';
-import { doc, setDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
+import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import type {
   AdminSection,
-  Announcement,
   LeaderboardEntry,
   PlatformConfig,
   PrivateUser,
@@ -76,7 +65,6 @@ import { compressImageToDataUrl } from '../../lib/imageUtils';
 import {
   adminAdjustWalletBalance,
   adminApproveReferralWithCredit,
-  adminBroadcastNotification,
   deleteTournamentAdmin,
   loadAdminBundle,
   loadTournamentRegistrationsAdmin,
@@ -107,7 +95,6 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: React.ComponentT
   { id: 'tournaments', label: 'Tournaments', icon: Swords },
   { id: 'rooms', label: 'Room Access', icon: Lock },
   { id: 'players', label: 'Players & Wallets', icon: Users },
-  { id: 'announcements', label: 'Announcements', icon: Megaphone },
   { id: 'support', label: 'Support', icon: HelpCircle },
   { id: 'referrals', label: 'Referrals (₹5)', icon: Gift },
   { id: 'ai', label: 'AI Analytics', icon: Bot },
@@ -132,7 +119,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
   const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
   const [tickets, setTickets] = useState<SupportRequest[]>([]);
-  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [leaderboards, setLeaderboards] = useState<LeaderboardEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
   const [securityReports, setSecurityReports] = useState<SecurityScanReport[]>([]);
@@ -157,6 +143,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Tournament edit & roster modal
   const [editingTournament, setEditingTournament] = useState<Tournament | null>(null);
   const [rosterModal, setRosterModal] = useState<{ id: string; title: string; items: TournamentRegistration[] } | null>(null);
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterConfirmBanUid, setRosterConfirmBanUid] = useState<string | null>(null);
 
   // Room form
   const [roomTourneyId, setRoomTourneyId] = useState('');
@@ -168,14 +156,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Selected tournament for Kill Tracker jump
   const [killTrackerTourneyId, setKillTrackerTourneyId] = useState('');
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
-
-  // Announcements form
-  const [annTitle, setAnnTitle] = useState('');
-  const [annBody, setAnnBody] = useState('');
-  const [annTag, setAnnTag] = useState<Announcement['tag']>('Notice');
-  const [annNotifyAll, setAnnNotifyAll] = useState(true);
-  const [confirmDeleteAnnId, setConfirmDeleteAnnId] = useState<string | null>(null);
-  const [deletingAnnId, setDeletingAnnId] = useState<string | null>(null);
 
   // Support reply drafts
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -199,7 +179,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [uploadingQr, setUploadingQr] = useState(false);
   const [playerSearch, setPlayerSearch] = useState('');
 
+  const refreshingRef = useRef(false);
+
   const refresh = async () => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
     setLoading(true);
     try {
       const bundle = await loadAdminBundle();
@@ -211,7 +195,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setWithdrawals(bundle.withdrawals);
       setReferrals(bundle.referrals);
       setTickets(bundle.tickets);
-      setAnnouncements(bundle.announcements);
       setLeaderboards(bundle.leaderboards);
       setAuditLogs(bundle.auditLogs);
       setSecurityReports(bundle.securityReports);
@@ -221,6 +204,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       onNotify(err instanceof Error ? err.message : 'Could not load admin data.', 'error');
     } finally {
       setLoading(false);
+      refreshingRef.current = false;
     }
   };
 
@@ -341,6 +325,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleViewRoster = async (t: Tournament) => {
     try {
       const items = await loadTournamentRegistrationsAdmin(t.id);
+      setRosterSearch('');
+      setRosterConfirmBanUid(null);
       setRosterModal({ id: t.id, title: t.title, items });
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Could not load roster.', 'error');
@@ -383,47 +369,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setSection('results');
   };
 
-  const handlePostAnnouncement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const admin = auth.currentUser;
-    if (!admin) return;
-    if (annNotifyAll && users.length > 0) {
-      const cat = annTag === 'Tournament' ? 'match' : 'announcement';
-      const sent = await adminBroadcastNotification(
-        annTitle,
-        annBody,
-        cat,
-        users.map((u) => u.uid),
-        true
-      );
-      setAnnTitle('');
-      setAnnBody('');
-      await Promise.all([refresh(), onPlatformRefresh()]);
-      onNotify(`Announcement published & sent to ${sent} player phone(s)!`, 'success');
-      return;
-    }
-    const id = `ann_${Date.now()}`;
-    await setDoc(doc(db, 'announcements', id), {
-      title: annTitle.trim().slice(0, 120),
-      body: annBody.trim().slice(0, 1000),
-      tag: annTag,
-      pinned: false,
-      createdBy: admin.uid,
-      createdAt: serverTimestamp(),
-    });
-    setAnnTitle('');
-    setAnnBody('');
-    await Promise.all([refresh(), onPlatformRefresh()]);
-    onNotify('Announcement published.', 'success');
-  };
-
   const handleUserStatus = async (u: PrivateUser, status: 'active' | 'suspended' | 'banned') => {
-    await updateDoc(doc(db, 'users', u.uid), { accountStatus: status, updatedAt: serverTimestamp() });
-    await updateDoc(doc(db, 'public_profiles', u.uid), { accountStatus: status, updatedAt: serverTimestamp() });
-    await logAudit('user_action', `Set account ${status}`, u.uid, `Changed ${u.email} status to ${status}.`);
-    await sendUserNotification(u.uid, 'Account Status Update', `Your account status is now: ${status}.`, 'security');
-    await refresh();
-    onNotify(`${u.displayName} marked ${status}.`, 'info');
+    try {
+      await updateDoc(doc(db, 'users', u.uid), { accountStatus: status, updatedAt: serverTimestamp() });
+      await updateDoc(doc(db, 'public_profiles', u.uid), { accountStatus: status, updatedAt: serverTimestamp() });
+      await logAudit('user_action', `Set account ${status}`, u.uid, `Changed ${u.email || u.phone || u.uid} status to ${status}.`);
+      await sendUserNotification(u.uid, 'Account Status Update', `Your account status is now: ${status}.`, 'security');
+      await refresh();
+      onNotify(`${u.displayName || 'Player'} marked ${status}.`, 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update player status.', 'error');
+    }
   };
 
   const handleWalletAdjustSubmit = async (e: React.FormEvent) => {
@@ -512,67 +468,100 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const chartData = tournaments.slice(0, 6).map((t) => ({
-    name: t.title.slice(0, 12),
-    filled: t.filledSlots,
-    open: Math.max(0, t.maxSlots - t.filledSlots),
-  }));
+  const chartData = useMemo(
+    () =>
+      tournaments.slice(0, 6).map((t) => {
+        const maxSlots = Math.max(1, Number(t.maxSlots) || 1);
+        const filled = Math.max(0, Number(t.filledSlots) || 0);
+        return {
+          id: t.id,
+          name: (t.title || 'Match').slice(0, 22),
+          filled,
+          maxSlots,
+          pct: Math.min(100, Math.round((filled / maxSlots) * 100)),
+        };
+      }),
+    [tournaments]
+  );
 
-  const profileByUid = new Map(profiles.map((p) => [p.uid, p]));
-  const walletByUid = new Map(wallets.map((w) => [w.userId, w]));
-  const totalPrizeDist = leaderboards.reduce((s, l) => s + (l.prizeAwarded || 0), 0);
-  const totalKillsLogged = leaderboards.reduce((s, l) => s + (Number(l.kills) || 0), 0);
-  const totalDeposits = transactions.filter((t) => t.type === 'deposit').reduce((s, t) => s + t.amount, 0);
-  const pendingDeposits = transactions.filter((t) => t.type === 'deposit' && (t.status === 'Pending' || t.status === 'Under Review')).length;
-  const pendingWithdrawals = withdrawals.filter((w) => w.status === 'Pending' || w.status === 'Under Review').length;
+  const profileByUid = useMemo(() => new Map(profiles.map((p) => [p.uid, p])), [profiles]);
+  const walletByUid = useMemo(() => new Map(wallets.map((w) => [w.userId, w])), [wallets]);
+  const userByUid = useMemo(() => new Map(users.map((u) => [u.uid, u])), [users]);
+
+  const totalPrizeDist = useMemo(
+    () => leaderboards.reduce((s, l) => s + (Number(l.prizeAwarded) || 0), 0),
+    [leaderboards]
+  );
+  const totalKillsLogged = useMemo(
+    () => leaderboards.reduce((s, l) => s + (Number(l.kills) || 0), 0),
+    [leaderboards]
+  );
+  const { totalDeposits, pendingDeposits, approvedDepositByUid } = useMemo(() => {
+    let total = 0;
+    let pending = 0;
+    const approvedMap = new Map<string, number>();
+    for (const tx of transactions) {
+      if (tx.type !== 'deposit') continue;
+      const amt = Number(tx.amount) || 0;
+      total += amt;
+      if (tx.status === 'Pending' || tx.status === 'Under Review') pending += 1;
+      if (tx.status === 'Approved' || tx.status === 'Paid') {
+        approvedMap.set(tx.userId, (approvedMap.get(tx.userId) || 0) + amt);
+      }
+    }
+    return { totalDeposits: total, pendingDeposits: pending, approvedDepositByUid: approvedMap };
+  }, [transactions]);
+
+  const pendingWithdrawals = useMemo(
+    () => withdrawals.filter((w) => w.status === 'Pending' || w.status === 'Under Review').length,
+    [withdrawals]
+  );
+
   const ownerEmail = auth.currentUser?.email || BOOTSTRAPPED_ADMIN_EMAIL;
 
-  // Build quick per-player kill & win aggregation for Overview + Players tab
-  const killsByUid = new Map<string, { kills: number; matches: number; wins: number; wonPrize: number; points: number }>();
-  const topKillersMap = new Map<string, { ign: string; uid: string; kills: number; matches: number; wins: number; wonPrize: number; points: number }>();
-  for (const lb of leaderboards) {
-    const k = lb.freeFireUid && lb.freeFireUid !== '000000' ? lb.freeFireUid : lb.userId;
-    const isWin = Number(lb.placementRank) === 1 ? 1 : 0;
-    const prize = Number(lb.prizeAwarded) || 0;
-    const prev = topKillersMap.get(k);
-    if (prev) {
-      prev.kills += Number(lb.kills) || 0;
-      prev.matches += 1;
-      prev.wins += isWin;
-      prev.wonPrize += prize;
-      prev.points += Number(lb.totalPoints) || 0;
-    } else {
-      topKillersMap.set(k, {
-        ign: lb.ign,
-        uid: lb.freeFireUid || '—',
-        kills: Number(lb.kills) || 0,
-        matches: 1,
-        wins: isWin,
-        wonPrize: prize,
-        points: Number(lb.totalPoints) || 0,
-      });
+  // Build memoized per-player kill & win aggregation for Overview + Players tab
+  const { killsByUid, topKillers } = useMemo(() => {
+    const byUid = new Map<string, { kills: number; matches: number; wins: number; wonPrize: number; points: number }>();
+    const killerMap = new Map<string, { ign: string; uid: string; kills: number; matches: number; wins: number; wonPrize: number; points: number }>();
+    for (const lb of leaderboards) {
+      const k = lb.freeFireUid && lb.freeFireUid !== '000000' ? lb.freeFireUid : lb.userId || lb.id;
+      const isWin = Number(lb.placementRank) === 1 ? 1 : 0;
+      const prize = Number(lb.prizeAwarded) || 0;
+      const kills = Number(lb.kills) || 0;
+      const pts = Number(lb.totalPoints) || 0;
+      const prev = killerMap.get(k);
+      if (prev) {
+        prev.kills += kills;
+        prev.matches += 1;
+        prev.wins += isWin;
+        prev.wonPrize += prize;
+        prev.points += pts;
+      } else {
+        killerMap.set(k, {
+          ign: lb.ign || 'Player',
+          uid: lb.freeFireUid || '—',
+          kills,
+          matches: 1,
+          wins: isWin,
+          wonPrize: prize,
+          points: pts,
+        });
+      }
+      if (lb.userId) {
+        const pStat = byUid.get(lb.userId) || { kills: 0, matches: 0, wins: 0, wonPrize: 0, points: 0 };
+        pStat.kills += kills;
+        pStat.matches += 1;
+        pStat.wins += isWin;
+        pStat.wonPrize += prize;
+        pStat.points += pts;
+        byUid.set(lb.userId, pStat);
+      }
     }
-    if (lb.userId) {
-      const pStat = killsByUid.get(lb.userId) || { kills: 0, matches: 0, wins: 0, wonPrize: 0, points: 0 };
-      pStat.kills += Number(lb.kills) || 0;
-      pStat.matches += 1;
-      pStat.wins += isWin;
-      pStat.wonPrize += prize;
-      pStat.points += Number(lb.totalPoints) || 0;
-      killsByUid.set(lb.userId, pStat);
-    }
-  }
-  const topKillers = Array.from(topKillersMap.values())
-    .sort((a, b) => b.kills - a.kills || b.wins - a.wins || b.points - a.points)
-    .slice(0, 6);
-
-  // Per-user approved deposit total for checking ₹20+ referral eligibility
-  const approvedDepositByUid = new Map<string, number>();
-  for (const tx of transactions) {
-    if (tx.type === 'deposit' && (tx.status === 'Approved' || tx.status === 'Paid')) {
-      approvedDepositByUid.set(tx.userId, (approvedDepositByUid.get(tx.userId) || 0) + Number(tx.amount || 0));
-    }
-  }
+    const top = Array.from(killerMap.values())
+      .sort((a, b) => b.kills - a.kills || b.wins - a.wins || b.points - a.points)
+      .slice(0, 6);
+    return { killsByUid: byUid, topKillers: top };
+  }, [leaderboards]);
 
   return (
     <div className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col lg:flex-row">
@@ -744,21 +733,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
               {chartData.length > 0 && (
-                <div className="lg:col-span-3 bg-[#111115] border border-zinc-800 rounded-2xl p-5 space-y-3">
-                  <h3 className="text-xl font-display font-bold text-zinc-100">Tournament Slot Utilization</h3>
-                  <div className="h-64 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#27272A" />
-                        <XAxis dataKey="name" stroke="#71717A" fontSize={11} />
-                        <YAxis stroke="#71717A" fontSize={11} />
-                        <Tooltip
-                          contentStyle={{ backgroundColor: '#111115', border: '1px solid #27272A', borderRadius: 12, fontSize: 12 }}
-                        />
-                        <Bar dataKey="filled" name="Filled Slots" fill="#FF6B00" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="open" name="Open Slots" fill="#27272A" radius={[4, 4, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+                <div className="lg:col-span-3 bg-[#111115] border border-zinc-800 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xl font-display font-bold text-zinc-100">Tournament Slot Utilization</h3>
+                    <span className="text-[11px] font-mono text-zinc-500">Top {chartData.length}</span>
+                  </div>
+                  <div className="space-y-3">
+                    {chartData.map((row) => (
+                      <div key={row.id} className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="text-zinc-200 font-medium truncate">{row.name}</span>
+                          <span className="font-mono text-[11px] text-zinc-400 shrink-0 tabular-nums">
+                            <span className="text-orange-400 font-semibold">{row.filled}</span>/{row.maxSlots} ({row.pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full bg-zinc-800/90 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-gradient-to-r from-orange-500 to-[#A3FF12] transition-all duration-300"
+                            style={{ width: `${row.pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
@@ -951,9 +947,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={() => handleViewRoster(t)}
-                      className="h-8 px-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 cursor-pointer"
+                      className="h-8 px-2.5 rounded-lg bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 inline-flex items-center gap-1 cursor-pointer"
                     >
-                      Roster
+                      <Users className="w-3.5 h-3.5" />
+                      Players
                     </button>
                     <button
                       type="button"
@@ -1112,12 +1109,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <tbody className="divide-y divide-zinc-800/70 tabular-nums">
                     {users
                       .filter((u) => {
-                        const q = playerSearch.toLowerCase();
+                        const q = playerSearch.trim().toLowerCase();
                         const pub = profileByUid.get(u.uid);
                         return (
                           !q ||
-                          u.displayName.toLowerCase().includes(q) ||
-                          u.email.toLowerCase().includes(q) ||
+                          (u.displayName || '').toLowerCase().includes(q) ||
+                          (u.email || '').toLowerCase().includes(q) ||
+                          (u.phone || '').toLowerCase().includes(q) ||
                           (pub?.ign || '').toLowerCase().includes(q) ||
                           (pub?.freeFireUid || '').includes(q)
                         );
@@ -1236,103 +1234,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {section === 'broadcast' && (
           <AdminBroadcastPanel
             users={users}
-            announcements={announcements}
             onRefresh={refresh}
             onPlatformRefresh={onPlatformRefresh}
             onNotify={onNotify}
           />
         )}
 
-        {section === 'announcements' && (
-          <div className="space-y-5">
-            <h2 className="text-3xl font-display font-bold text-zinc-100">Announcements</h2>
-            <form onSubmit={handlePostAnnouncement} className="bg-[#111115] border border-zinc-800 rounded-2xl p-5 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <input required placeholder="Title" value={annTitle} onChange={(e) => setAnnTitle(e.target.value)} className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100" />
-                <select value={annTag} onChange={(e) => setAnnTag(e.target.value as Announcement['tag'])} className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100">
-                  <option value="Notice">Notice</option>
-                  <option value="Tournament">Tournament</option>
-                  <option value="Update">Update</option>
-                  <option value="Compliance">Compliance</option>
-                </select>
-              </div>
-              <textarea required rows={3} placeholder="Announcement text..." value={annBody} onChange={(e) => setAnnBody(e.target.value)} className="w-full p-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100" />
-              <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={annNotifyAll}
-                  onChange={(e) => setAnnNotifyAll(e.target.checked)}
-                  className="accent-[#A3FF12]"
-                />
-                Also send Phone &amp; Bell Notification to all {users.length} registered players
-              </label>
-              <button type="submit" className="h-10 px-5 rounded-xl bg-orange-500 text-zinc-950 font-bold text-xs cursor-pointer">
-                {annNotifyAll ? 'Publish & Notify All Players' : 'Publish Announcement'}
-              </button>
-            </form>
-            <div className="space-y-2.5">
-              {announcements.length === 0 ? (
-                <div className="bg-[#111115] border border-zinc-800 rounded-xl p-6 text-center text-xs text-zinc-500">
-                  No announcements published yet.
-                </div>
-              ) : (
-                announcements.map((a) => (
-                  <div key={a.id} className="bg-[#111115] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[11px] text-orange-400">{a.tag} · {formatDateTime(a.createdAt)}</p>
-                      <p className="text-sm font-semibold text-zinc-100">{a.title}</p>
-                      <p className="text-xs text-zinc-400 mt-0.5 break-words">{a.body}</p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {confirmDeleteAnnId === a.id ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={deletingAnnId === a.id}
-                            onClick={async () => {
-                              setDeletingAnnId(a.id);
-                              try {
-                                await deleteDoc(doc(db, 'announcements', a.id));
-                                await logAudit('config_action', 'Deleted Announcement', a.id, `Deleted announcement "${a.title}".`);
-                                setConfirmDeleteAnnId(null);
-                                await Promise.all([refresh(), onPlatformRefresh()]);
-                                onNotify('Announcement deleted.', 'info');
-                              } catch (err) {
-                                onNotify(err instanceof Error ? err.message : 'Could not delete announcement.', 'error');
-                              } finally {
-                                setDeletingAnnId(null);
-                              }
-                            }}
-                            className="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-xs inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            {deletingAnnId === a.id ? 'Deleting...' : 'Yes, Delete'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteAnnId(null)}
-                            className="h-8 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteAnnId(a.id)}
-                          className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-red-300 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+
 
         {section === 'support' && (
           <div className="space-y-4">
@@ -1507,14 +1415,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onSubmit={async (e) => {
               e.preventDefault();
               try {
+                const normalizedBonus = Math.max(
+                  0,
+                  Math.min(500, Math.round(Number(cfgDraft.signupBonusAmount ?? 10) || 0))
+                );
                 await savePlatformConfig({
                   ...cfgDraft,
+                  signupBonusEnabled: cfgDraft.signupBonusEnabled ?? true,
+                  signupBonusAmount: normalizedBonus,
                   upiId: (cfgDraft.upiId || DEFAULT_UPI_ID).trim(),
                   upiPayeeName: (cfgDraft.upiPayeeName || DEFAULT_UPI_PAYEE).trim(),
                   depositNote: (cfgDraft.depositNote || DEFAULT_DEPOSIT_NOTE).trim(),
                 });
                 await onPlatformRefresh();
-                onNotify('UPI, QR & Platform settings saved live.', 'success');
+                onNotify('UPI, QR, Signup Bonus & Platform settings saved live.', 'success');
               } catch (err) {
                 onNotify(err instanceof Error ? err.message : 'Failed to save configuration.', 'error');
               }
@@ -1658,6 +1572,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </label>
             </div>
 
+            {/* Signup Bonus Controls */}
+            <div className="p-4 rounded-xl bg-[#09090B] border border-[#A3FF12]/35 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#A3FF12] uppercase tracking-wider flex items-center gap-1.5">
+                  <Gift className="w-4 h-4" />
+                  Automatic Signup Bonus Control
+                </p>
+                <span className="text-[11px] font-mono text-zinc-300">
+                  Live:{' '}
+                  <strong className="text-[#A3FF12]">
+                    {cfgDraft.signupBonusEnabled === false
+                      ? 'OFF (₹0)'
+                      : `₹${Math.max(0, Math.min(500, Math.round(Number(cfgDraft.signupBonusAmount ?? 10) || 0)))}`}
+                  </strong>
+                </span>
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm font-medium text-zinc-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfgDraft.signupBonusEnabled ?? true}
+                  onChange={(e) => setCfgDraft({ ...cfgDraft, signupBonusEnabled: e.target.checked })}
+                  className="accent-[#A3FF12] w-4 h-4"
+                />
+                Enable Automatic Signup Bonus (direct to Deposit wallet, no approval needed)
+              </label>
+
+              <div className="space-y-2">
+                <label className="block space-y-1">
+                  <span className="text-xs text-zinc-400">Signup Bonus Amount (INR, 0 to 500)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    max="500"
+                    step="1"
+                    disabled={cfgDraft.signupBonusEnabled === false}
+                    value={cfgDraft.signupBonusAmount ?? 10}
+                    onChange={(e) =>
+                      setCfgDraft({
+                        ...cfgDraft,
+                        signupBonusAmount: Math.max(0, Math.min(500, Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="w-full h-10 px-3 rounded-xl bg-[#111115] border border-zinc-800 font-mono text-sm text-zinc-100 disabled:opacity-50"
+                  />
+                </label>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {[0, 5, 10, 20, 50, 100].map((amt) => (
+                    <button
+                      key={amt}
+                      type="button"
+                      onClick={() =>
+                        setCfgDraft({
+                          ...cfgDraft,
+                          signupBonusEnabled: amt > 0,
+                          signupBonusAmount: amt,
+                        })
+                      }
+                      className={`h-8 px-3 rounded-lg text-xs font-mono font-semibold border cursor-pointer transition-colors ${
+                        (cfgDraft.signupBonusEnabled === false && amt === 0) ||
+                        (cfgDraft.signupBonusEnabled !== false && (cfgDraft.signupBonusAmount ?? 10) === amt)
+                          ? 'bg-[#A3FF12] text-zinc-950 border-[#A3FF12]'
+                          : 'bg-[#111115] text-zinc-300 border-zinc-800 hover:border-[#A3FF12]/50'
+                      }`}
+                    >
+                      {amt === 0 ? 'OFF (₹0)' : `₹${amt}`}
+                    </button>
+                  ))}
+                </div>
+
+                <p className="text-[11px] text-zinc-400">
+                  {cfgDraft.signupBonusEnabled === false || (cfgDraft.signupBonusAmount ?? 10) <= 0
+                    ? 'Signup bonus is currently OFF. New users start with ₹0.'
+                    : `Every new user immediately gets ₹${Math.max(0, Math.min(500, Math.round(Number(cfgDraft.signupBonusAmount ?? 10) || 0)))} in their Deposit wallet on signup — 1-time only, zero admin approval required.`}
+                </p>
+              </div>
+            </div>
+
             <div className="pt-2 border-t border-zinc-800 space-y-2 text-xs text-zinc-300">
               <p className="font-semibold text-zinc-100">Tournament Feature Toggles</p>
               <label className="flex items-center gap-2 cursor-pointer">
@@ -1756,46 +1749,260 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Tournament Roster Modal */}
-      {rosterModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setRosterModal(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="max-w-xl w-full bg-[#111115] border border-zinc-700 rounded-2xl p-5 space-y-3 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xl font-display font-bold text-zinc-100">{rosterModal.title} — Roster ({rosterModal.items.length})</h3>
-              <button type="button" onClick={() => setRosterModal(null)} className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 cursor-pointer"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  const tId = rosterModal.id;
-                  setRosterModal(null);
-                  openKillTrackerFor(tId);
-                }}
-                className="h-8 px-3 rounded-lg bg-[#A3FF12] text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                Log Kills for This Match
-              </button>
-            </div>
-            {rosterModal.items.length === 0 ? (
-              <p className="text-xs text-zinc-500 py-4">No registered players yet.</p>
-            ) : (
-              <div className="divide-y divide-zinc-800 text-xs">
-                {rosterModal.items.map((r) => (
-                  <div key={r.id || r.userId} className="py-2.5 flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-zinc-100">Slot #{r.slotNumber} · {r.ign}</p>
-                      <p className="text-[11px] font-mono text-[#A3FF12]">FF ID: {r.freeFireUid} {r.teamName ? `· Team: ${r.teamName}` : ''}</p>
-                    </div>
-                    <span className={r.status === 'Confirmed' ? 'text-[#A3FF12]' : 'text-red-400'}>{r.status}</span>
-                  </div>
-                ))}
+      {/* Per-Tournament Player List Modal (Credit / Debit / Suspend / Ban) */}
+      {rosterModal && (() => {
+        const rq = rosterSearch.trim().toLowerCase();
+        const visibleItems = rosterModal.items.filter((r) => {
+          if (!rq) return true;
+          return (
+            (r.ign || '').toLowerCase().includes(rq) ||
+            (r.freeFireUid || '').includes(rq) ||
+            (r.teamName || '').toLowerCase().includes(rq) ||
+            String(r.slotNumber || '').includes(rq)
+          );
+        });
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
+            onClick={() => setRosterModal(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-3xl w-full bg-[#111115] border border-zinc-700 rounded-2xl p-4 sm:p-5 space-y-3 max-h-[85vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-xl sm:text-2xl font-display font-bold text-zinc-100">
+                    {rosterModal.title} — Players ({rosterModal.items.length})
+                  </h3>
+                  <p className="text-[11px] text-zinc-400">
+                    Credit, Debit, Suspend, or Ban players directly from this tournament list.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRosterModal(null)}
+                  className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-            )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <input
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Search slot #, FF Name, FF ID, or team..."
+                  className="h-9 px-3 flex-1 min-w-[200px] rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs text-zinc-100"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      downloadCsv(
+                        `ff-adda-players-${rosterModal.id}.csv`,
+                        ['Slot', 'FF Name', 'FF ID', 'Team', 'Reg Status', 'Deposit Bal', 'Winning Bal', 'Account Status'],
+                        rosterModal.items.map((r) => {
+                          const wal = walletByUid.get(r.userId);
+                          const usr = userByUid.get(r.userId);
+                          const pub = profileByUid.get(r.userId);
+                          return [
+                            r.slotNumber,
+                            r.ign,
+                            r.freeFireUid,
+                            r.teamName || '',
+                            r.status,
+                            wal?.availableBalance ?? 0,
+                            wal?.winningBalance ?? 0,
+                            usr?.accountStatus || pub?.accountStatus || 'active',
+                          ];
+                        })
+                      );
+                      onNotify('Tournament player list exported as CSV.', 'success');
+                    }}
+                    className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-zinc-500 text-xs text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tId = rosterModal.id;
+                      setRosterModal(null);
+                      openKillTrackerFor(tId);
+                    }}
+                    className="h-9 px-3 rounded-xl bg-[#A3FF12] text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Crosshair className="w-3.5 h-3.5" />
+                    Log Kills
+                  </button>
+                </div>
+              </div>
+
+              {visibleItems.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-6 text-center">
+                  {rosterModal.items.length === 0
+                    ? 'No registered players in this tournament yet.'
+                    : 'No matching players found.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-zinc-800/80 text-xs">
+                  {visibleItems.map((r) => {
+                    const wal = walletByUid.get(r.userId);
+                    const pub = profileByUid.get(r.userId);
+                    const usr = userByUid.get(r.userId);
+                    const acctStatus = usr?.accountStatus || pub?.accountStatus || 'active';
+                    const targetUser: PrivateUser = usr || {
+                      uid: r.userId,
+                      displayName: r.ign || 'Player',
+                      email: '',
+                      role: 'player',
+                      accountStatus: acctStatus,
+                    };
+                    const isSuspended = acctStatus === 'suspended';
+                    const isBanned = acctStatus === 'banned';
+                    const confirmingBan = rosterConfirmBanUid === r.userId;
+
+                    return (
+                      <div
+                        key={r.id || r.userId}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                              Slot #{r.slotNumber}
+                            </span>
+                            <p className="font-semibold text-zinc-100 truncate">{r.ign}</p>
+                            <span
+                              className={`text-[10px] font-semibold capitalize px-1.5 py-0.5 rounded ${
+                                acctStatus === 'active'
+                                  ? 'bg-[#A3FF12]/10 text-[#A3FF12]'
+                                  : isSuspended
+                                    ? 'bg-orange-500/15 text-orange-400'
+                                    : 'bg-red-500/15 text-red-400'
+                              }`}
+                            >
+                              {acctStatus}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                            <span className="font-mono text-[#A3FF12]">FF ID: {r.freeFireUid}</span>
+                            {r.freeFireUid && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(r.freeFireUid);
+                                    onNotify(`Copied FF ID: ${r.freeFireUid}`, 'success');
+                                  } catch {
+                                    onNotify('Could not copy FF ID.', 'info');
+                                  }
+                                }}
+                                className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                                title="Copy FF ID"
+                              >
+                                <Copy className="w-3 h-3" />
+                              </button>
+                            )}
+                            {r.teamName && <span className="text-zinc-400">· Team: {r.teamName}</span>}
+                            <span className="text-zinc-500">· Reg: {r.status}</span>
+                          </div>
+                          <p className="text-[11px] font-mono tabular-nums text-zinc-300">
+                            Dep: <span className="text-zinc-100 font-semibold">{formatCurrency(wal?.availableBalance ?? 0)}</span>
+                            <span className="mx-1.5 text-zinc-600">·</span>
+                            Win: <span className="text-[#A3FF12] font-semibold">{formatCurrency(wal?.winningBalance ?? 0)}</span>
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustTarget({ user: targetUser, ign: r.ign || targetUser.displayName });
+                              setAdjDirection('credit');
+                              setAdjBucket('winningBalance');
+                              setAdjAmount('20');
+                              setAdjReason(`${rosterModal.title} credit`);
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-[#A3FF12]/15 border border-[#A3FF12]/40 hover:bg-[#A3FF12]/25 text-[11px] font-semibold text-[#A3FF12] cursor-pointer"
+                          >
+                            + Credit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustTarget({ user: targetUser, ign: r.ign || targetUser.displayName });
+                              setAdjDirection('debit');
+                              setAdjBucket('availableBalance');
+                              setAdjAmount('10');
+                              setAdjReason(`${rosterModal.title} debit`);
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-[11px] font-semibold text-red-300 cursor-pointer"
+                          >
+                            - Debit
+                          </button>
+
+                          {!isBanned && (
+                            <button
+                              type="button"
+                              onClick={() => void handleUserStatus(targetUser, isSuspended ? 'active' : 'suspended')}
+                              className="h-8 px-2.5 rounded-lg bg-zinc-800 border border-orange-500/35 hover:bg-zinc-700 text-[11px] font-semibold text-orange-400 cursor-pointer"
+                            >
+                              {isSuspended ? 'Unsuspend' : 'Suspend'}
+                            </button>
+                          )}
+
+                          {confirmingBan ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setRosterConfirmBanUid(null);
+                                  await handleUserStatus(targetUser, 'banned');
+                                }}
+                                className="h-8 px-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-[11px] font-bold text-white cursor-pointer"
+                              >
+                                Confirm Ban
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRosterConfirmBanUid(null)}
+                                className="h-8 px-2 rounded-lg bg-zinc-800 text-[11px] text-zinc-300 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isBanned) {
+                                  void handleUserStatus(targetUser, 'active');
+                                } else {
+                                  setRosterConfirmBanUid(r.userId);
+                                }
+                              }}
+                              className={`h-8 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                                isBanned
+                                  ? 'bg-[#A3FF12]/15 border border-[#A3FF12]/40 text-[#A3FF12]'
+                                  : 'bg-red-500/20 border border-red-500/30 hover:bg-red-500/30 text-red-300'
+                              }`}
+                            >
+                              {isBanned ? 'Unban' : 'Ban'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Adjust Player Wallet Modal */}
       {adjustTarget && (() => {

@@ -66,7 +66,7 @@ service cloud.firestore {
         && d.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'role', 'referredByCode', 'payoutMethod', 'payoutHandle', 'accountStatus', 'banReason', 'createdAt', 'updatedAt'])
         && d.uid is string && isValidId(d.uid)
         && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 80
-        && d.email is string && d.email.size() >= 3 && d.email.size() <= 160
+        && d.email is string && d.email.size() <= 160
         && (!('phone' in d) || (d.phone is string && d.phone.size() <= 24))
         && d.role in ['player', 'admin']
         && (!('referredByCode' in d) || (d.referredByCode is string && d.referredByCode.size() <= 24))
@@ -160,7 +160,7 @@ service cloud.firestore {
         && d.keys().hasOnly(['userId', 'userIgn', 'type', 'amount', 'status', 'paymentMethod', 'utrOrRef', 'proofUrl', 'remarks', 'walletMode', 'reviewedBy', 'createdAt', 'updatedAt'])
         && d.userId is string && isValidId(d.userId)
         && d.userIgn is string && d.userIgn.size() <= 40
-        && d.type in ['deposit', 'withdrawal', 'entry_fee', 'prize_win', 'referral_bonus', 'refund']
+        && d.type in ['deposit', 'withdrawal', 'entry_fee', 'prize_win', 'referral_bonus', 'signup_bonus', 'refund']
         && d.amount is number && d.amount > 0 && d.amount <= 500000
         && d.status in ['Pending', 'Under Review', 'Approved', 'Processing', 'Paid', 'Rejected', 'Failed']
         && d.paymentMethod is string && d.paymentMethod.size() <= 60
@@ -300,7 +300,7 @@ service cloud.firestore {
 
     function isValidPlatformConfig(d) {
       return d.keys().hasAll(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'updatedAt'])
-        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'updatedAt'])
+        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'updatedAt'])
         && d.whatsappNumber is string && d.whatsappNumber.size() >= 4 && d.whatsappNumber.size() <= 200
         && (
           d.whatsappNumber.matches('^https://(t\\.me|telegram\\.me)/[a-zA-Z0-9_+\\-/?=&]+$')
@@ -309,6 +309,8 @@ service cloud.firestore {
         )
         && d.whatsappDefaultMessage is string && d.whatsappDefaultMessage.size() <= 300
         && d.referralRewardAmount is number && d.referralRewardAmount >= 0 && d.referralRewardAmount <= 5000
+        && (!('signupBonusEnabled' in d) || d.signupBonusEnabled is bool)
+        && (!('signupBonusAmount' in d) || (d.signupBonusAmount is number && d.signupBonusAmount >= 0 && d.signupBonusAmount <= 500))
         && d.paidTournamentsEnabled is bool
         && d.cashPrizesEnabled is bool
         && (!('complianceChecks' in d) || d.complianceChecks is map)
@@ -323,6 +325,24 @@ service cloud.firestore {
         && (!('livePaymentsEnabled' in d) || d.livePaymentsEnabled is bool)
         && (!('depositNote' in d) || (d.depositNote is string && d.depositNote.size() <= 300))
         && isTimestampOrString(d.updatedAt);
+    }
+
+    function getEffectiveSignupBonus() {
+      let cfgPath = /databases/$(database)/documents/app_config/platform;
+      return exists(cfgPath)
+        ? (
+            ('signupBonusEnabled' in get(cfgPath).data && get(cfgPath).data.signupBonusEnabled == false)
+              ? 0
+              : (
+                  ('signupBonusAmount' in get(cfgPath).data
+                    && get(cfgPath).data.signupBonusAmount is number
+                    && get(cfgPath).data.signupBonusAmount >= 0
+                    && get(cfgPath).data.signupBonusAmount <= 500)
+                    ? get(cfgPath).data.signupBonusAmount
+                    : 10
+                )
+          )
+        : 10;
     }
 
     // --- Collection Rules ---
@@ -494,7 +514,7 @@ service cloud.firestore {
         && (isAdmin() || (
           isOwner(userId)
           && incoming().userId == request.auth.uid
-          && incoming().availableBalance == 0
+          && (incoming().availableBalance == 0 || incoming().availableBalance == getEffectiveSignupBonus())
           && incoming().winningBalance == 0
           && incoming().reservedBalance == 0
           && incoming().mode in ['DEMO', 'LIVE']
@@ -542,6 +562,19 @@ service cloud.firestore {
             incoming().userId == request.auth.uid
             && incoming().type in ['deposit', 'withdrawal', 'entry_fee']
             && incoming().status == 'Pending'
+            && incoming().walletMode in ['DEMO', 'LIVE']
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('reviewedBy' in incoming())
+          )
+          || (
+            transactionId == ('signup_bonus_' + request.auth.uid)
+            && incoming().userId == request.auth.uid
+            && incoming().type == 'signup_bonus'
+            && incoming().amount > 0
+            && incoming().amount == getEffectiveSignupBonus()
+            && incoming().status == 'Paid'
+            && incoming().utrOrRef == 'SIGNUP_BONUS'
             && incoming().walletMode in ['DEMO', 'LIVE']
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time

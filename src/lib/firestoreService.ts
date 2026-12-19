@@ -25,12 +25,12 @@ import {
   DEFAULT_WHATSAPP_MESSAGE,
   DEFAULT_WHATSAPP_NUMBER,
   REFERRAL_MIN_DEPOSIT,
+  SIGNUP_BONUS_AMOUNT,
   getPlacementPoints,
   makeReferralCode,
   sanitizeId,
 } from './constants';
 import type {
-  Announcement,
   AppNotification,
   LeaderboardEntry,
   MatchRoom,
@@ -57,15 +57,51 @@ export function isUserAdminEmail(email?: string | null, emailVerified?: boolean)
   );
 }
 
+// Lightweight client-side TTL cache to slash Firestore reads under 10k+ concurrent traffic
+const publicCache: {
+  tournaments?: { data: Tournament[]; expiresAt: number };
+  leaderboard?: { data: LeaderboardEntry[]; expiresAt: number };
+  config?: { data: PlatformConfig; expiresAt: number };
+} = {};
+
+export function invalidatePublicCache(): void {
+  delete publicCache.tournaments;
+  delete publicCache.leaderboard;
+  delete publicCache.config;
+}
+
+export function getEffectiveSignupBonus(config?: Partial<PlatformConfig> | null): number {
+  if (!config) return SIGNUP_BONUS_AMOUNT;
+  if (config.signupBonusEnabled === false) return 0;
+  const raw = config.signupBonusAmount;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.max(0, Math.min(500, Math.round(raw)));
+  }
+  return SIGNUP_BONUS_AMOUNT;
+}
+
 export async function ensureUserDocuments(user: {
   uid: string;
   email: string | null;
   emailVerified: boolean;
   displayName: string | null;
-}): Promise<{ publicProfile: PublicProfile; privateUser: PrivateUser; wallet: Wallet; isAdmin: boolean }> {
+  phoneNumber?: string | null;
+}): Promise<{
+  publicProfile: PublicProfile;
+  privateUser: PrivateUser;
+  wallet: Wallet;
+  isAdmin: boolean;
+  signupBonusAwarded?: boolean;
+  signupBonusAmount?: number;
+}> {
   const uid = user.uid;
   const email = user.email || '';
-  const name = (user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
+  const phone = (user.phoneNumber || '').slice(0, 24);
+  const name = (
+    user.displayName ||
+    (email ? email.split('@')[0] : '') ||
+    (phone ? `Player${phone.replace(/\D/g, '').slice(-4)}` : 'Player')
+  ).slice(0, 80);
   const bootstrappedAdmin = isUserAdminEmail(email, user.emailVerified);
 
   const publicRef = doc(db, 'public_profiles', uid);
@@ -140,7 +176,7 @@ export async function ensureUserDocuments(user: {
       uid,
       displayName: (publicProfile.ign || name).slice(0, 80),
       email,
-      phone: '',
+      phone,
       role: bootstrappedAdmin ? 'admin' : 'player',
       payoutMethod: 'Demo Payout',
       payoutHandle: '',
@@ -157,23 +193,62 @@ export async function ensureUserDocuments(user: {
     }
   } else {
     privateUser = privateSnap.data() as PrivateUser;
+    if (phone && !privateUser.phone) {
+      privateUser = { ...privateUser, phone };
+      try {
+        await updateDoc(privateRef, { phone, updatedAt: serverTimestamp() });
+      } catch {
+        // non-fatal sync
+      }
+    }
   }
 
   let wallet: Wallet;
+  let signupBonusAwarded = false;
+  let signupBonusAmount = 0;
   if (!walletSnap.exists()) {
+    const liveConfig = await loadPlatformConfig(true);
+    const bonusAmount = getEffectiveSignupBonus(liveConfig);
     wallet = {
       userId: uid,
-      availableBalance: 0,
+      availableBalance: bonusAmount,
       winningBalance: 0,
       reservedBalance: 0,
       currency: 'INR',
-      mode: 'DEMO',
+      mode: 'LIVE',
     };
     try {
       await setDoc(walletRef, {
         ...wallet,
         updatedAt: serverTimestamp(),
       });
+      if (bonusAmount > 0) {
+        signupBonusAwarded = true;
+        signupBonusAmount = bonusAmount;
+        try {
+          await setDoc(doc(db, 'transactions', `signup_bonus_${uid}`), {
+            userId: uid,
+            userIgn: publicProfile.ign.slice(0, 40),
+            type: 'signup_bonus',
+            amount: bonusAmount,
+            status: 'Paid',
+            paymentMethod: 'Signup Bonus',
+            utrOrRef: 'SIGNUP_BONUS',
+            remarks: `Welcome ₹${bonusAmount} automatic signup bonus added directly to Deposit balance`,
+            walletMode: 'LIVE',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // non-fatal ledger log
+        }
+        await sendUserNotification(
+          uid,
+          `Welcome Bonus ₹${bonusAmount} Added!`,
+          `₹${bonusAmount} automatic signup bonus has been added directly to your Deposit balance. Join any tournament now!`,
+          'wallet'
+        );
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.CREATE, `wallets/${uid}`);
     }
@@ -195,7 +270,7 @@ export async function ensureUserDocuments(user: {
     }
   }
 
-  return { publicProfile, privateUser, wallet, isAdmin };
+  return { publicProfile, privateUser, wallet, isAdmin, signupBonusAwarded, signupBonusAmount };
 }
 
 export async function logAudit(
@@ -746,11 +821,12 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
       ...config,
       updatedAt: serverTimestamp(),
     });
+    invalidatePublicCache();
     await logAudit(
       'config_action',
       'Updated Platform Configuration',
       'platform',
-      `Updated platform config (paidEnabled: ${config.paidTournamentsEnabled}, whatsapp: ${config.whatsappNumber}).`
+      `Updated platform config (paidEnabled: ${config.paidTournamentsEnabled}, signupBonus: ${config.signupBonusEnabled === false ? 0 : config.signupBonusAmount ?? SIGNUP_BONUS_AMOUNT}, whatsapp: ${config.whatsappNumber}).`
     );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'app_config/platform');
@@ -942,33 +1018,6 @@ export async function seedDemoCatalog(): Promise<void> {
     });
   }
 
-  const announcements: Array<Omit<Announcement, 'createdAt'>> = [
-    {
-      id: 'ann_demo_mode',
-      title: 'Demo Payment Mode Active',
-      body: 'Paid tournament entries and real-money cash payouts are locked until legal compliance, age verification, and payment gateway KYC checks are finalized.',
-      tag: 'Compliance',
-      pinned: true,
-      createdBy: admin.uid,
-    },
-    {
-      id: 'ann_squad_finals',
-      title: 'Bermuda Apex Squad Finals Open',
-      body: 'Register your 4-player squad now. Room credentials unlock 15 minutes prior to launch exclusively inside My Matches.',
-      tag: 'Tournament',
-      pinned: false,
-      createdBy: admin.uid,
-    },
-  ];
-
-  for (const a of announcements) {
-    const { id, ...data } = a;
-    batch.set(doc(db, 'announcements', id), {
-      ...data,
-      createdAt: serverTimestamp(),
-    });
-  }
-
   const sampleLb: Array<Omit<LeaderboardEntry, 'updatedAt'>> = [
     {
       id: 'lb_demo_1',
@@ -1052,10 +1101,13 @@ export async function seedDemoCatalog(): Promise<void> {
   });
 
   await batch.commit();
-  await logAudit('config_action', 'Seeded Demo Catalog', 'platform', 'Seeded sample tournaments, announcements, leaderboard entries, and platform config.');
+  await logAudit('config_action', 'Seeded Demo Catalog', 'platform', 'Seeded sample tournaments, leaderboard entries, and platform config.');
 }
 
-export async function loadTournaments(): Promise<Tournament[]> {
+export async function loadTournaments(forceRefresh = false): Promise<Tournament[]> {
+  if (!forceRefresh && publicCache.tournaments && Date.now() < publicCache.tournaments.expiresAt) {
+    return publicCache.tournaments.data;
+  }
   try {
     const q = query(
       collection(db, 'tournaments'),
@@ -1063,9 +1115,11 @@ export async function loadTournaments(): Promise<Tournament[]> {
       limit(40)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+    const data = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+    publicCache.tournaments = { data, expiresAt: Date.now() + 15_000 };
+    return data;
   } catch {
-    return [];
+    return publicCache.tournaments?.data ?? [];
   }
 }
 
@@ -1079,21 +1133,25 @@ export async function loadAllTournamentsAdmin(): Promise<Tournament[]> {
   }
 }
 
-export async function loadAnnouncements(): Promise<Announcement[]> {
-  try {
-    const q = query(
-      collection(db, 'announcements'),
-      where('tag', 'in', ['Notice', 'Tournament', 'Update', 'Compliance']),
-      limit(20)
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) }));
-  } catch {
-    return [];
+function toEpochMs(val: unknown): number {
+  if (!val) return 0;
+  if (typeof val === 'number') return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isNaN(parsed) ? 0 : parsed;
   }
+  if (typeof val === 'object' && val !== null) {
+    const maybe = val as { toMillis?: () => number; seconds?: number };
+    if (typeof maybe.toMillis === 'function') return maybe.toMillis();
+    if (typeof maybe.seconds === 'number') return maybe.seconds * 1000;
+  }
+  return 0;
 }
 
-export async function loadPublicLeaderboard(): Promise<LeaderboardEntry[]> {
+export async function loadPublicLeaderboard(forceRefresh = false): Promise<LeaderboardEntry[]> {
+  if (!forceRefresh && publicCache.leaderboard && Date.now() < publicCache.leaderboard.expiresAt) {
+    return publicCache.leaderboard.data;
+  }
   try {
     const q = query(
       collection(db, 'leaderboards'),
@@ -1101,14 +1159,20 @@ export async function loadPublicLeaderboard(): Promise<LeaderboardEntry[]> {
       limit(50)
     );
     const snap = await getDocs(q);
-    const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }));
-    return list.sort((a, b) => b.totalPoints - a.totalPoints);
+    const list = snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }))
+      .sort((a, b) => b.totalPoints - a.totalPoints);
+    publicCache.leaderboard = { data: list, expiresAt: Date.now() + 30_000 };
+    return list;
   } catch {
-    return [];
+    return publicCache.leaderboard?.data ?? [];
   }
 }
 
-export async function loadPlatformConfig(): Promise<PlatformConfig> {
+export async function loadPlatformConfig(forceRefresh = false): Promise<PlatformConfig> {
+  if (!forceRefresh && publicCache.config && Date.now() < publicCache.config.expiresAt) {
+    return publicCache.config.data;
+  }
   const verifiedChecks = {
     indianStateLawsVerified: true,
     age18PolicyAccepted: true,
@@ -1128,19 +1192,28 @@ export async function loadPlatformConfig(): Promise<PlatformConfig> {
           !rawContact.startsWith('@') &&
           (digits === '918348270733' || digits === '917810945978' || digits === '7810945978'));
       const normalizedNumber = isLegacyPhone ? DEFAULT_WHATSAPP_NUMBER : rawContact;
-      return {
+      const cfg: PlatformConfig = {
         ...data,
         whatsappNumber: normalizedNumber,
+        signupBonusEnabled: data.signupBonusEnabled ?? true,
+        signupBonusAmount:
+          typeof data.signupBonusAmount === 'number' && Number.isFinite(data.signupBonusAmount)
+            ? Math.max(0, Math.min(500, Math.round(data.signupBonusAmount)))
+            : SIGNUP_BONUS_AMOUNT,
         complianceChecks: verifiedChecks,
       };
+      publicCache.config = { data: cfg, expiresAt: Date.now() + 30_000 };
+      return cfg;
     }
   } catch {
-    // fallback default
+    if (publicCache.config) return publicCache.config.data;
   }
   return {
     whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
     whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
     referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+    signupBonusEnabled: true,
+    signupBonusAmount: SIGNUP_BONUS_AMOUNT,
     paidTournamentsEnabled: true,
     cashPrizesEnabled: true,
     upiId: DEFAULT_UPI_ID,
@@ -1200,23 +1273,21 @@ export async function loadAdminBundle(): Promise<{
   withdrawals: WithdrawalRequest[];
   referrals: ReferralRecord[];
   tickets: SupportRequest[];
-  announcements: Announcement[];
   leaderboards: LeaderboardEntry[];
   auditLogs: SecurityAuditLog[];
   securityReports: SecurityScanReport[];
 }> {
-  const [tS, uS, pS, walS, txS, wS, rS, supS, aS, lbS, logS, repS] = await Promise.allSettled([
-    getDocs(query(collection(db, 'tournaments'), limit(80))),
+  const [tS, uS, pS, walS, txS, wS, rS, supS, lbS, logS, repS] = await Promise.allSettled([
+    getDocs(query(collection(db, 'tournaments'), limit(60))),
     getDocs(query(collection(db, 'users'), limit(100))),
     getDocs(query(collection(db, 'public_profiles'), limit(100))),
     getDocs(query(collection(db, 'wallets'), limit(100))),
-    getDocs(query(collection(db, 'transactions'), limit(100))),
-    getDocs(query(collection(db, 'withdrawals'), limit(100))),
-    getDocs(query(collection(db, 'referrals'), limit(100))),
-    getDocs(query(collection(db, 'support_requests'), limit(100))),
-    getDocs(query(collection(db, 'announcements'), limit(40))),
-    getDocs(query(collection(db, 'leaderboards'), limit(100))),
-    getDocs(query(collection(db, 'security_audit_logs'), orderBy('createdAt', 'desc'), limit(60))),
+    getDocs(query(collection(db, 'transactions'), limit(60))),
+    getDocs(query(collection(db, 'withdrawals'), limit(60))),
+    getDocs(query(collection(db, 'referrals'), limit(60))),
+    getDocs(query(collection(db, 'support_requests'), limit(50))),
+    getDocs(query(collection(db, 'leaderboards'), limit(80))),
+    getDocs(query(collection(db, 'security_audit_logs'), orderBy('createdAt', 'desc'), limit(30))),
     getDocs(query(collection(db, 'security_reports'), limit(10))),
   ]);
 
@@ -1232,7 +1303,6 @@ export async function loadAdminBundle(): Promise<{
     withdrawals: docsOf(wS).map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) })),
     referrals: docsOf(rS).map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralRecord, 'id'>) })),
     tickets: docsOf(supS).map((d) => ({ id: d.id, ...(d.data() as Omit<SupportRequest, 'id'>) })),
-    announcements: docsOf(aS).map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })),
     leaderboards: docsOf(lbS).map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) })),
     auditLogs: docsOf(logS).map((d) => ({ id: d.id, ...(d.data() as Omit<SecurityAuditLog, 'id'>) })),
     securityReports: docsOf(repS).map((d) => d.data() as SecurityScanReport),
@@ -1501,9 +1571,9 @@ export async function adminDeleteLeaderboardEntry(entry: LeaderboardEntry): Prom
 export async function adminBroadcastNotification(
   title: string,
   message: string,
-  category: AppNotification['category'] = 'announcement',
+  category: AppNotification['category'] = 'match',
   userIds: string[],
-  alsoPostAnnouncement = true
+  _unused = false
 ): Promise<number> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('Admin sign-in required.');
@@ -1533,25 +1603,11 @@ export async function adminBroadcastNotification(
     await batch.commit();
   }
 
-  if (alsoPostAnnouncement) {
-    const annId = `ann_${ts}`;
-    const tag: Announcement['tag'] =
-      category === 'match' || category === 'room' || category === 'result' ? 'Tournament' : 'Notice';
-    await setDoc(doc(db, 'announcements', annId), {
-      title: cleanTitle.slice(0, 120),
-      body: cleanMessage.slice(0, 1000),
-      tag,
-      pinned: true,
-      createdBy: admin.uid,
-      createdAt: serverTimestamp(),
-    });
-  }
-
   await logAudit(
     'config_action',
     'Broadcast Notification Sent',
     'broadcast',
-    `Sent "${cleanTitle}" to ${uniqueIds.length} player(s) (announcement: ${alsoPostAnnouncement}).`
+    `Sent "${cleanTitle}" to ${uniqueIds.length} player(s).`
   );
   return uniqueIds.length;
 }

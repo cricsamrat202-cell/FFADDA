@@ -60,9 +60,9 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
       .filter(
         (t) =>
           !q ||
-          t.userIgn.toLowerCase().includes(q) ||
-          t.utrOrRef.toLowerCase().includes(q) ||
-          t.paymentMethod.toLowerCase().includes(q)
+          (t.userIgn || '').toLowerCase().includes(q) ||
+          (t.utrOrRef || '').toLowerCase().includes(q) ||
+          (t.paymentMethod || '').toLowerCase().includes(q)
       );
   }, [transactions, statusFilter, search]);
 
@@ -73,23 +73,52 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
       .filter(
         (w) =>
           !q ||
-          w.userIgn.toLowerCase().includes(q) ||
-          w.payoutDetails.toLowerCase().includes(q) ||
+          (w.userIgn || '').toLowerCase().includes(q) ||
+          (w.payoutDetails || '').toLowerCase().includes(q) ||
           (w.payoutRef || '').toLowerCase().includes(q)
       );
   }, [withdrawals, statusFilter, search]);
 
-  const allDeposits = transactions.filter((t) => t.type === 'deposit');
-  const totalDeposits = allDeposits.reduce((s, d) => s + d.amount, 0);
-  const totalWithdrawals = withdrawals.reduce((s, w) => s + w.amount, 0);
-  const pendingDeposits = allDeposits.filter((d) => d.status === 'Pending' || d.status === 'Under Review').length;
-  const pendingWithdrawals = withdrawals.filter((w) => w.status === 'Pending' || w.status === 'Under Review').length;
-  const approvedCount =
-    allDeposits.filter((d) => d.status === 'Approved' || d.status === 'Paid').length +
-    withdrawals.filter((w) => w.status === 'Approved' || w.status === 'Paid').length;
-  const rejectedCount =
-    allDeposits.filter((d) => d.status === 'Rejected' || d.status === 'Failed').length +
-    withdrawals.filter((w) => w.status === 'Rejected' || w.status === 'Failed').length;
+  const {
+    allDepositsCount,
+    totalDeposits,
+    totalWithdrawals,
+    pendingDeposits,
+    pendingWithdrawals,
+    approvedCount,
+    rejectedCount,
+  } = useMemo(() => {
+    let depCount = 0;
+    let depSum = 0;
+    let depPending = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const d of transactions) {
+      if (d.type !== 'deposit') continue;
+      depCount += 1;
+      depSum += Number(d.amount) || 0;
+      if (d.status === 'Pending' || d.status === 'Under Review') depPending += 1;
+      if (d.status === 'Approved' || d.status === 'Paid') approved += 1;
+      if (d.status === 'Rejected' || d.status === 'Failed') rejected += 1;
+    }
+    let wdSum = 0;
+    let wdPending = 0;
+    for (const w of withdrawals) {
+      wdSum += Number(w.amount) || 0;
+      if (w.status === 'Pending' || w.status === 'Under Review') wdPending += 1;
+      if (w.status === 'Approved' || w.status === 'Paid') approved += 1;
+      if (w.status === 'Rejected' || w.status === 'Failed') rejected += 1;
+    }
+    return {
+      allDepositsCount: depCount,
+      totalDeposits: depSum,
+      totalWithdrawals: wdSum,
+      pendingDeposits: depPending,
+      pendingWithdrawals: wdPending,
+      approvedCount: approved,
+      rejectedCount: rejected,
+    };
+  }, [transactions, withdrawals]);
 
   const copyText = async (value: string, label: string) => {
     try {
@@ -190,7 +219,7 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
               subTab === 'deposits' ? 'bg-orange-500 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            Deposits ({allDeposits.length})
+            Deposits ({allDepositsCount})
           </button>
           <button
             type="button"

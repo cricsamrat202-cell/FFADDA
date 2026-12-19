@@ -21,7 +21,6 @@ import type {
   WithdrawalRequest,
 } from '../../types';
 import {
-  ASSETS,
   buildUpiUri,
   DEFAULT_DEPOSIT_NOTE,
   DEFAULT_UPI_ID,
@@ -31,7 +30,6 @@ import {
 } from '../../lib/constants';
 import { compressImageToDataUrl } from '../../lib/imageUtils';
 import { submitDepositRequest, submitWithdrawalRequest } from '../../lib/firestoreService';
-import { SafeImage } from '../SafeImage';
 
 interface WalletViewProps {
   signedIn: boolean;
@@ -43,6 +41,7 @@ interface WalletViewProps {
   onRequireAuth: () => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+  signupBonusAmount?: number;
 }
 
 const QUICK_AMOUNTS = [50, 100, 200, 500, 1000, 2000];
@@ -57,6 +56,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   onRequireAuth,
   onRefresh,
   onNotify,
+  signupBonusAmount = 0,
 }) => {
   const isLive = config.livePaymentsEnabled ?? true;
   const upiId = (config.upiId || DEFAULT_UPI_ID).trim();
@@ -123,30 +123,26 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   if (!signedIn || !profile || !wallet) {
     return (
-      <div className="space-y-5">
-        <div className="relative rounded-2xl overflow-hidden border border-zinc-800 bg-[#111115]">
-          <SafeImage
-            src={ASSETS.walletBanner}
-            alt="FF ADDA Wallet"
-            fallbackLabel="WALLET"
-            className="w-full h-44 object-cover opacity-50"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/60 to-transparent" />
-          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <h1 className="text-3xl sm:text-4xl font-display font-extrabold text-zinc-100">
-              UPI Wallet Vault
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-300 max-w-md">
-              Sign in to scan the official UPI QR, deposit with UTR & screenshot proof, and withdraw your winnings.
+      <div className="space-y-4">
+        <div className="rounded-2xl border border-zinc-800 bg-[#111115] p-6 text-center space-y-2.5">
+          <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-zinc-100">
+            UPI Wallet Vault
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto">
+            Sign in to scan the official UPI QR, deposit with UTR &amp; screenshot proof, and withdraw your winnings.
+          </p>
+          {signupBonusAmount > 0 && (
+            <p className="text-xs font-semibold text-[#A3FF12]">
+              New players get ₹{signupBonusAmount} Free Signup Bonus automatically in their Deposit wallet!
             </p>
-            <button
-              type="button"
-              onClick={onRequireAuth}
-              className="mt-2 h-11 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
-            >
-              Sign In to Wallet
-            </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={onRequireAuth}
+            className="mt-1 h-10 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
+          >
+            Sign In to Wallet
+          </button>
         </div>
       </div>
     );
@@ -241,34 +237,23 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Vault Hero Banner */}
-      <section className="relative rounded-2xl overflow-hidden border border-zinc-800 bg-[#111115]">
-        <SafeImage
-          src={ASSETS.walletBanner}
-          alt="UPI Wallet Vault"
-          fallbackLabel="WALLET"
-          className="w-full h-36 sm:h-44 object-cover opacity-55"
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/95 via-[#09090B]/75 to-transparent" />
-        <div className="absolute inset-0 p-5 sm:p-7 flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold tracking-wider text-orange-400 inline-flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-[#A3FF12]" />
-              {isLive ? 'LIVE UPI MODE · ADMIN VERIFIED' : 'DEMO PAYMENT MODE'}
-            </span>
-            <span className="text-[11px] font-mono text-zinc-400">
-              UID: {profile.freeFireUid}
-            </span>
-          </div>
-          <div>
-            <h1 className="text-3xl sm:text-4xl font-display font-extrabold tracking-wide text-zinc-100">
-              Wallet & UPI Center
-            </h1>
-            <p className="text-xs text-zinc-300 mt-0.5 max-w-xl">
-              Instant QR & UPI deposits with UTR + screenshot verification · Fast winning withdrawals to your UPI or Bank.
-            </p>
-          </div>
+      {/* Compact Wallet Header */}
+      <section className="rounded-2xl border border-zinc-800 bg-[#111115] p-4 sm:p-5 space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-semibold tracking-wider text-orange-400 inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-[#A3FF12]" />
+            {isLive ? 'LIVE UPI MODE · ADMIN VERIFIED' : 'DEMO PAYMENT MODE'}
+          </span>
+          <span className="text-[11px] font-mono text-zinc-400">
+            UID: {profile.freeFireUid}
+          </span>
         </div>
+        <h1 className="text-2xl sm:text-3xl font-display font-extrabold tracking-wide text-zinc-100">
+          Wallet &amp; UPI Center
+        </h1>
+        <p className="text-xs text-zinc-400 max-w-xl">
+          Instant QR &amp; UPI deposits with UTR + screenshot verification · Fast winning withdrawals to your UPI or Bank.
+        </p>
       </section>
 
       {/* Balance Cards */}

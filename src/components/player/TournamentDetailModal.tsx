@@ -102,7 +102,7 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
       <div className="w-full sm:max-w-xl max-h-[92vh] overflow-y-auto bg-[#111115] border border-zinc-800 rounded-t-3xl sm:rounded-2xl shadow-2xl">
-        <div className="relative aspect-[16/8] w-full bg-zinc-900">
+        <div className="relative h-28 sm:h-32 w-full bg-zinc-900">
           <SafeImage
             src={tournament.bannerUrl}
             alt={tournament.title}
