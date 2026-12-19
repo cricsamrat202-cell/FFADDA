@@ -1,13 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
+  sendEmailVerification,
   updateProfile,
-  RecaptchaVerifier,
-  signInWithPhoneNumber,
-  type ConfirmationResult,
 } from 'firebase/auth';
 import {
   X,
@@ -17,9 +15,9 @@ import {
   User,
   Hash,
   AlertCircle,
-  Phone,
   Gift,
-  KeyRound,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { SIGNUP_BONUS_AMOUNT } from '../lib/constants';
@@ -34,6 +32,8 @@ interface AuthModalProps {
   initialMode?: 'signin' | 'signup';
 }
 
+type AuthMode = 'signin' | 'signup' | 'reset' | 'verify-email';
+
 export const AuthModal: React.FC<AuthModalProps> = ({
   open,
   onClose,
@@ -41,50 +41,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   signupBonusAmount = SIGNUP_BONUS_AMOUNT,
   initialMode = 'signin',
 }) => {
-  const [mode, setMode] = useState<'signin' | 'signup' | 'reset'>(initialMode);
-  const [authMethod, setAuthMethod] = useState<'email' | 'phone'>('email');
-
+  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [ffName, setFfName] = useState('');
   const [ffUid, setFfUid] = useState('');
 
-  // Phone OTP state
-  const [countryCode, setCountryCode] = useState('+91');
-  const [phoneDigits, setPhoneDigits] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
-  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
-
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-
-  const clearRecaptcha = () => {
-    try {
-      recaptchaRef.current?.clear();
-    } catch {
-      // ignore cleanup errors
-    }
-    recaptchaRef.current = null;
-    if (recaptchaContainerRef.current) {
-      recaptchaContainerRef.current.innerHTML = '';
-    }
-  };
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   useEffect(() => {
     if (open) {
       setMode(initialMode);
-    } else {
-      clearRecaptcha();
-      setConfirmation(null);
-      setOtpCode('');
       setErrorMsg('');
+    } else {
+      setErrorMsg('');
+      setResendCooldown(0);
     }
-    return () => {
-      clearRecaptcha();
-    };
   }, [open, initialMode]);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resendCooldown]);
 
   if (!open) return null;
 
@@ -116,62 +99,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setErrorMsg(msg);
+      setErrorMsg(msg.replace('Firebase: ', ''));
     } finally {
       setBusy(false);
     }
   };
 
-  const handleSendOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    const digits = phoneDigits.replace(/\D/g, '');
-    if (digits.length < 8 || digits.length > 15) {
-      setErrorMsg('Enter a valid mobile number (e.g. 10 digits for India).');
-      return;
-    }
-    if (mode === 'signup') {
-      const cleanIgn = ffName.trim().slice(0, 40);
-      const cleanUid = ffUid.replace(/\D/g, '').slice(0, 20);
-      if (cleanIgn.length < 2) {
-        setErrorMsg('Please enter your exact Free Fire In-Game Name (at least 2 characters).');
-        return;
-      }
-      if (cleanUid.length < 5 || cleanUid.length > 20) {
-        setErrorMsg('Please enter your valid Free Fire UID / Game ID (5 to 20 digits).');
-        return;
-      }
-    }
-
-    const fullPhone = `${countryCode.startsWith('+') ? countryCode : `+${countryCode}`}${digits}`;
+  const handleSendVerification = async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    if (resendCooldown > 0) return;
     setBusy(true);
+    setErrorMsg('');
     try {
-      savePendingFfInfo();
-      clearRecaptcha();
-      if (!recaptchaContainerRef.current) {
-        throw new Error('Verification widget unavailable. Please retry.');
-      }
-      recaptchaRef.current = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
-        size: 'invisible',
-      });
-      const result = await signInWithPhoneNumber(auth, fullPhone, recaptchaRef.current);
-      setConfirmation(result);
-      onNotify(`OTP sent to ${fullPhone}. Check your SMS inbox.`, 'success');
+      await sendEmailVerification(user, { url: window.location.origin });
+      setResendCooldown(60);
+      onNotify(`Verification email sent to ${user.email || email}. Check Inbox & Spam!`, 'success');
     } catch (err) {
-      clearRecaptcha();
-      const raw = err instanceof Error ? err.message : 'Failed to send OTP.';
-      if (raw.includes('operation-not-allowed')) {
-        setErrorMsg(
-          'Phone OTP login is not yet enabled in Firebase Console. Enable Phone under Authentication → Sign-in method.'
-        );
-      } else if (raw.includes('billing-not-enabled')) {
-        setErrorMsg(
-          'Firebase SMS OTP requires billing enabled (Blaze plan) or test phone numbers configured in Firebase Authentication → Sign-in method → Phone.'
-        );
-      } else if (raw.includes('invalid-phone-number')) {
-        setErrorMsg('Invalid mobile number format. Check country code and number.');
-      } else if (raw.includes('too-many-requests')) {
-        setErrorMsg('Too many OTP attempts. Please wait a few minutes and try again.');
+      const raw = err instanceof Error ? err.message : 'Could not send verification email.';
+      if (raw.includes('too-many-requests')) {
+        setErrorMsg('Too many emails sent. Please wait a minute and check your Inbox/Spam folder.');
       } else {
         setErrorMsg(raw.replace('Firebase: ', ''));
       }
@@ -180,38 +127,29 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!confirmation) return;
-    const cleanOtp = otpCode.replace(/\D/g, '');
-    if (cleanOtp.length < 6) {
-      setErrorMsg('Enter the 6-digit OTP code from SMS.');
-      return;
-    }
-    setBusy(true);
-    setErrorMsg('');
-    try {
-      savePendingFfInfo();
-      const cred = await confirmation.confirm(cleanOtp);
-      const cleanIgn = ffName.trim().slice(0, 40);
-      if (cleanIgn.length >= 2 && !cred.user.displayName) {
-        try {
-          await updateProfile(cred.user, { displayName: cleanIgn });
-        } catch {
-          // ignore
-        }
-      }
-      onNotify('Mobile number verified! Welcome to FF ADDA.', 'success');
+  const handleCheckVerified = async () => {
+    const user = auth.currentUser;
+    if (!user) {
       onClose();
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : 'OTP verification failed.';
-      if (raw.includes('invalid-verification-code')) {
-        setErrorMsg('Wrong OTP code. Please check the SMS and try again.');
-      } else if (raw.includes('code-expired')) {
-        setErrorMsg('OTP expired. Tap Change Number and send a new OTP.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      await user.reload();
+      if (auth.currentUser?.emailVerified) {
+        onNotify(
+          signupBonusAmount > 0
+            ? `Email verified! Welcome to FF ADDA (₹${signupBonusAmount} bonus added to Deposit wallet).`
+            : 'Email verified! Welcome to FF ADDA.',
+          'success'
+        );
+        onClose();
       } else {
-        setErrorMsg(raw.replace('Firebase: ', ''));
+        setErrorMsg('Email not verified yet. Please click the verification link in your Inbox (or Spam folder) first.');
       }
+    } catch {
+      setErrorMsg('Could not check verification status right now. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -243,17 +181,26 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         savePendingFfInfo();
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await updateProfile(cred.user, { displayName: cleanIgn });
+        try {
+          await sendEmailVerification(cred.user, { url: window.location.origin });
+          setResendCooldown(60);
+        } catch {
+          // non-fatal; user can tap Resend on the next screen
+        }
         onNotify(
-          signupBonusAmount > 0
-            ? `Account created! ₹${signupBonusAmount} signup bonus added directly to your Deposit wallet.`
-            : 'Account created! Welcome to FF ADDA.',
-          'success'
+          `Verification link sent to ${email.trim()}. Check your Inbox & Spam folder!`,
+          'info'
         );
-        onClose();
+        setMode('verify-email');
       } else {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
-        onNotify('Welcome back!', 'success');
-        onClose();
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        if (!cred.user.emailVerified) {
+          onNotify('Signed in! Please verify your email address from your inbox.', 'info');
+          setMode('verify-email');
+        } else {
+          onNotify('Welcome back!', 'success');
+          onClose();
+        }
       }
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Authentication failed.';
@@ -261,6 +208,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMsg(
           'Email/Password login is currently turned off. Please tap "Sign Up with Google" above for instant signup!'
         );
+      } else if (raw.includes('email-already-in-use')) {
+        setErrorMsg('This email is already registered. Switch to Sign In above.');
+      } else if (raw.includes('invalid-credential') || raw.includes('wrong-password')) {
+        setErrorMsg('Wrong email or password. Please check and try again.');
+      } else if (raw.includes('weak-password')) {
+        setErrorMsg('Password must be at least 6 characters.');
       } else {
         setErrorMsg(raw.replace('Firebase: ', ''));
       }
@@ -279,14 +232,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 ? 'Player Sign In'
                 : mode === 'signup'
                   ? 'Create Account'
-                  : 'Reset Password'}
+                  : mode === 'verify-email'
+                    ? 'Verify Your Email'
+                    : 'Reset Password'}
             </h2>
             <p className="text-xs text-zinc-400 mt-1">
-              {mode === 'signup'
-                ? signupBonusAmount > 0
-                  ? `New users get ₹${signupBonusAmount} automatic bonus directly in Deposit wallet!`
-                  : 'Create your player account with Google, Mobile OTP, or Email.'
-                : 'Sign in with Google, Mobile OTP, or Email.'}
+              {mode === 'verify-email'
+                ? 'Confirm your email address using the verification link we sent.'
+                : mode === 'signup'
+                  ? signupBonusAmount > 0
+                    ? `New users get ₹${signupBonusAmount} automatic bonus directly in Deposit wallet!`
+                    : 'Create your player account with Google or Email Verification.'
+                  : 'Sign in with Google or verified Email.'}
             </p>
           </div>
           <button
@@ -299,299 +256,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </button>
         </div>
 
-        {/* Dynamic Free Signup Reward Banner (top of AuthModal) */}
-        {mode !== 'reset' && signupBonusAmount > 0 && (
-          <div className="rounded-xl bg-[#A3FF12]/12 border border-[#A3FF12]/45 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Gift className="w-5 h-5 text-[#A3FF12] shrink-0" />
-              <div className="text-[11px] leading-snug text-zinc-200">
-                <p className="font-bold text-[#A3FF12]">
-                  Sign Up Reward: ₹{signupBonusAmount} FREE!
-                </p>
-                <p className="text-zinc-300">
-                  New account khullei ₹{signupBonusAmount} direct apnar Deposit wallet-e add hoye jabe (no approval needed, 1-time).
-                </p>
+        {/* Email Verification Step */}
+        {mode === 'verify-email' ? (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-[#A3FF12]/10 border border-[#A3FF12]/35 p-4 space-y-2">
+              <div className="flex items-center gap-2 text-[#A3FF12] font-bold text-sm">
+                <Mail className="w-4 h-4 shrink-0" />
+                Verification Link Sent!
               </div>
+              <p className="text-xs text-zinc-200 leading-relaxed">
+                Amra <strong className="text-white break-all">{auth.currentUser?.email || email}</strong> e ekta verification link pathiyechi. Email Inbox (ba <strong>Spam / Junk</strong> folder) khule link-e click korun, tarpor niche tap korun.
+              </p>
+              {signupBonusAmount > 0 && (
+                <p className="text-[11px] font-semibold text-[#A3FF12]">
+                  Your ₹{signupBonusAmount} Signup Bonus is being added directly to your Deposit wallet!
+                </p>
+              )}
             </div>
-            {mode === 'signin' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setErrorMsg('');
-                }}
-                className="h-8 px-3 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Claim ₹{signupBonusAmount}
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Clear FF ID & Name Same Warning */}
-        {mode === 'signup' && (
-          <div className="rounded-xl bg-orange-500/10 border border-orange-500/35 px-3.5 py-2 flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
-            <p className="text-[11px] leading-relaxed text-orange-200">
-              Apnar <strong>Game ID (Free Fire UID)</strong> ar <strong>Name (IGN)</strong> Free Fire-er moto ekdom same din.
-            </p>
-          </div>
-        )}
-
-        {/* Mode Switcher Tabs */}
-        {mode !== 'reset' && (
-          <div className="grid grid-cols-2 gap-1.5 bg-[#09090B] p-1 rounded-xl border border-zinc-800">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setErrorMsg('');
-              }}
-              className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                mode === 'signin' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setErrorMsg('');
-              }}
-              className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                mode === 'signup' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {signupBonusAmount > 0 ? `Sign Up (+₹${signupBonusAmount})` : 'Sign Up'}
-            </button>
-          </div>
-        )}
-
-        {mode === 'signup' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-zinc-300 font-medium">
-                FF Name (Same as Game) *
-              </span>
-              <div className="relative">
-                <User className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={40}
-                  value={ffName}
-                  onChange={(e) => setFfName(e.target.value)}
-                  placeholder="BLAZE_IND"
-                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
-                />
-              </div>
-            </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-zinc-300 font-medium">
-                FF ID / Game ID (UID) *
-              </span>
-              <div className="relative">
-                <Hash className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  required
-                  minLength={5}
-                  maxLength={20}
-                  value={ffUid}
-                  onChange={(e) => setFfUid(e.target.value.replace(/\D/g, '').slice(0, 20))}
-                  placeholder="184920331"
-                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm font-mono text-zinc-100"
-                />
-              </div>
-            </label>
-          </div>
-        )}
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={handleGoogle}
-          className="w-full h-11 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
-        >
-          <ShieldCheck className="w-4 h-4 text-orange-600" />
-          {mode === 'signup'
-            ? signupBonusAmount > 0
-              ? `Sign Up with Google (+₹${signupBonusAmount} Bonus)`
-              : 'Sign Up with Google'
-            : 'Continue with Google'}
-        </button>
-
-        {/* Auth Method Toggle: Email vs Mobile Number OTP */}
-        {mode !== 'reset' && (
-          <div className="grid grid-cols-2 gap-1.5 bg-[#09090B] p-1 rounded-xl border border-zinc-800">
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMethod('phone');
-                setErrorMsg('');
-              }}
-              className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                authMethod === 'phone' ? 'bg-[#A3FF12] text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Phone className="w-3.5 h-3.5" />
-              Mobile OTP
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAuthMethod('email');
-                setErrorMsg('');
-              }}
-              className={`h-8 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                authMethod === 'email' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              <Mail className="w-3.5 h-3.5" />
-              Email
-            </button>
-          </div>
-        )}
-
-        {/* Mobile Number OTP Form */}
-        {mode !== 'reset' && authMethod === 'phone' ? (
-          !confirmation ? (
-            <form onSubmit={handleSendOtp} className="space-y-3">
-              <div className="space-y-1">
-                <span className="text-xs text-zinc-400">Mobile Number</span>
-                <div className="flex gap-2">
-                  <select
-                    value={countryCode}
-                    onChange={(e) => setCountryCode(e.target.value)}
-                    aria-label="Country code"
-                    className="h-10 px-2.5 rounded-xl bg-[#09090B] border border-zinc-800 text-xs font-mono text-zinc-100"
-                  >
-                    <option value="+91">+91 IN</option>
-                    <option value="+880">+880 BD</option>
-                    <option value="+977">+977 NP</option>
-                    <option value="+1">+1 US</option>
-                  </select>
-                  <div className="relative flex-1">
-                    <Phone className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      required
-                      value={phoneDigits}
-                      onChange={(e) => setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 15))}
-                      placeholder="10-digit mobile number"
-                      className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-[#A3FF12] focus:outline-none text-sm font-mono text-zinc-100"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div ref={recaptchaContainerRef} />
-
-              {errorMsg && (
-                <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2 leading-relaxed">
-                  {errorMsg}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full h-11 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-sm transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                {busy ? 'Sending OTP...' : 'Send OTP Code'}
-              </button>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-3">
-              <div className="rounded-xl bg-[#09090B] border border-zinc-800 px-3.5 py-2.5 flex items-center justify-between text-xs">
-                <span className="text-zinc-300 font-mono">
-                  OTP sent to {countryCode}
-                  {phoneDigits}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setConfirmation(null);
-                    setOtpCode('');
-                    setErrorMsg('');
-                    clearRecaptcha();
-                  }}
-                  className="text-orange-400 hover:underline font-semibold cursor-pointer"
-                >
-                  Change
-                </button>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-400">Enter 6-Digit OTP</span>
-                <div className="relative">
-                  <KeyRound className="w-4 h-4 text-[#A3FF12] absolute left-3 top-3" />
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    required
-                    maxLength={6}
-                    value={otpCode}
-                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    placeholder="••••••"
-                    className="w-full h-11 pl-9 pr-3 rounded-xl bg-[#09090B] border border-[#A3FF12]/50 focus:border-[#A3FF12] focus:outline-none text-lg tracking-[0.4em] font-mono text-center text-zinc-100"
-                  />
-                </div>
-              </label>
-
-              {errorMsg && (
-                <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2 leading-relaxed">
-                  {errorMsg}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full h-11 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-sm transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                {busy ? 'Verifying...' : 'Verify OTP & Continue'}
-              </button>
-            </form>
-          )
-        ) : (
-          <form onSubmit={handleEmailSubmit} className="space-y-3">
-            <label className="block space-y-1">
-              <span className="text-xs text-zinc-400">Email Address</span>
-              <div className="relative">
-                <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="player@example.com"
-                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
-                />
-              </div>
-            </label>
-
-            {mode !== 'reset' && (
-              <label className="block space-y-1">
-                <span className="text-xs text-zinc-400">Password</span>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Minimum 6 characters"
-                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
-                  />
-                </div>
-              </label>
-            )}
 
             {errorMsg && (
               <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2 leading-relaxed">
@@ -600,39 +281,250 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             )}
 
             <button
-              type="submit"
+              type="button"
               disabled={busy}
-              className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
+              onClick={handleCheckVerified}
+              className="w-full h-11 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-sm inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
             >
-              {busy
-                ? 'Please wait...'
-                : mode === 'signin'
-                  ? 'Sign In'
-                  : mode === 'signup'
-                    ? signupBonusAmount > 0
-                      ? `Create Account (+₹${signupBonusAmount} Bonus)`
-                      : 'Create Account'
-                    : 'Send Reset Link'}
+              <CheckCircle2 className="w-4 h-4" />
+              {busy ? 'Checking...' : "I've Verified — Continue"}
             </button>
-          </form>
-        )}
 
-        <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">
-          {mode === 'signin' ? (
-            <>
-              <button type="button" onClick={() => setMode('signup')} className="hover:text-orange-400 cursor-pointer">
-                Need an account? Sign up
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={busy || resendCooldown > 0}
+                onClick={handleSendVerification}
+                className="flex-1 h-10 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-orange-500/50 text-xs font-semibold text-zinc-100 inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend Email'}
               </button>
-              <button type="button" onClick={() => setMode('reset')} className="hover:text-orange-400 cursor-pointer">
-                Forgot password?
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 h-10 rounded-xl bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 text-xs font-medium text-zinc-300 cursor-pointer"
+              >
+                Continue to App
               </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => setMode('signin')} className="hover:text-orange-400 cursor-pointer">
-              Back to Sign In
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Dynamic Free Signup Reward Banner (top of AuthModal) */}
+            {mode !== 'reset' && signupBonusAmount > 0 && (
+              <div className="rounded-xl bg-[#A3FF12]/12 border border-[#A3FF12]/45 px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Gift className="w-5 h-5 text-[#A3FF12] shrink-0" />
+                  <div className="text-[11px] leading-snug text-zinc-200">
+                    <p className="font-bold text-[#A3FF12]">
+                      Sign Up Reward: ₹{signupBonusAmount} FREE!
+                    </p>
+                    <p className="text-zinc-300">
+                      New account khullei ₹{signupBonusAmount} direct apnar Deposit wallet-e add hoye jabe (no approval needed, 1-time).
+                    </p>
+                  </div>
+                </div>
+                {mode === 'signin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signup');
+                      setErrorMsg('');
+                    }}
+                    className="h-8 px-3 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-[11px] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Claim ₹{signupBonusAmount}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Clear FF ID & Name Same Warning */}
+            {mode === 'signup' && (
+              <div className="rounded-xl bg-orange-500/10 border border-orange-500/35 px-3.5 py-2 flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+                <p className="text-[11px] leading-relaxed text-orange-200">
+                  Apnar <strong>Game ID (Free Fire UID)</strong> ar <strong>Name (IGN)</strong> Free Fire-er moto ekdom same din.
+                </p>
+              </div>
+            )}
+
+            {/* Mode Switcher Tabs */}
+            {mode !== 'reset' && (
+              <div className="grid grid-cols-2 gap-1.5 bg-[#09090B] p-1 rounded-xl border border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signin');
+                    setErrorMsg('');
+                  }}
+                  className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    mode === 'signin' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('signup');
+                    setErrorMsg('');
+                  }}
+                  className={`h-9 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    mode === 'signup' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {signupBonusAmount > 0 ? `Sign Up (+₹${signupBonusAmount})` : 'Sign Up'}
+                </button>
+              </div>
+            )}
+
+            {mode === 'signup' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-zinc-300 font-medium">
+                    FF Name (Same as Game) *
+                  </span>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={40}
+                      value={ffName}
+                      onChange={(e) => setFfName(e.target.value)}
+                      placeholder="BLAZE_IND"
+                      className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+                    />
+                  </div>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-zinc-300 font-medium">
+                    FF ID / Game ID (UID) *
+                  </span>
+                  <div className="relative">
+                    <Hash className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      minLength={5}
+                      maxLength={20}
+                      value={ffUid}
+                      onChange={(e) => setFfUid(e.target.value.replace(/\D/g, '').slice(0, 20))}
+                      placeholder="184920331"
+                      className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm font-mono text-zinc-100"
+                    />
+                  </div>
+                </label>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleGoogle}
+              className="w-full h-11 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
+            >
+              <ShieldCheck className="w-4 h-4 text-orange-600" />
+              {mode === 'signup'
+                ? signupBonusAmount > 0
+                  ? `Sign Up with Google (+₹${signupBonusAmount} Bonus)`
+                  : 'Sign Up with Google'
+                : 'Continue with Google'}
             </button>
-          )}
-        </div>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-1 border-t border-zinc-800" />
+              <span className="px-3 text-[11px] text-zinc-500 whitespace-nowrap">
+                {mode === 'signup' ? 'or verify with email' : 'or sign in with email'}
+              </span>
+              <div className="flex-1 border-t border-zinc-800" />
+            </div>
+
+            <form onSubmit={handleEmailSubmit} className="space-y-3">
+              <label className="block space-y-1">
+                <span className="text-xs text-zinc-400">Email Address</span>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="player@example.com"
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+                  />
+                </div>
+              </label>
+
+              {mode !== 'reset' && (
+                <label className="block space-y-1">
+                  <span className="text-xs text-zinc-400">Password</span>
+                  <div className="relative">
+                    <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Minimum 6 characters"
+                      className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+                    />
+                  </div>
+                </label>
+              )}
+
+              {mode === 'signup' && (
+                <p className="text-[11px] text-zinc-400 leading-snug">
+                  A verification link will be sent to your email address automatically to confirm your account.
+                </p>
+              )}
+
+              {errorMsg && (
+                <p className="text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2 leading-relaxed">
+                  {errorMsg}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {busy
+                  ? 'Please wait...'
+                  : mode === 'signin'
+                    ? 'Sign In'
+                    : mode === 'signup'
+                      ? signupBonusAmount > 0
+                        ? `Create Account & Verify Email (+₹${signupBonusAmount})`
+                        : 'Create Account & Verify Email'
+                      : 'Send Reset Link'}
+              </button>
+            </form>
+
+            <div className="flex items-center justify-between text-xs text-zinc-400 pt-1">
+              {mode === 'signin' ? (
+                <>
+                  <button type="button" onClick={() => setMode('signup')} className="hover:text-orange-400 cursor-pointer">
+                    Need an account? Sign up
+                  </button>
+                  <button type="button" onClick={() => setMode('reset')} className="hover:text-orange-400 cursor-pointer">
+                    Forgot password?
+                  </button>
+                </>
+              ) : (
+                <button type="button" onClick={() => setMode('signin')} className="hover:text-orange-400 cursor-pointer">
+                  Back to Sign In
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, type User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift } from 'lucide-react';
+import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift, Mail } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   DEFAULT_DEPOSIT_NOTE,
@@ -141,6 +141,7 @@ function isAdminUrl(): boolean {
 function AppContent() {
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
@@ -293,6 +294,7 @@ function AppContent() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFbUser(user);
+      setEmailVerifiedOverride(Boolean(user?.emailVerified));
       setAuthReady(true);
       if (!user) setAdminCheckDone(true);
       else setAdminCheckDone(false);
@@ -611,6 +613,55 @@ function AppContent() {
         </div>
       )}
 
+      {/* Email Verification Strip (only for signed-in unverified email accounts) */}
+      {fbUser && fbUser.email && !fbUser.emailVerified && !emailVerifiedOverride && (
+        <div className="bg-amber-500/12 border-b border-amber-500/35">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Mail className="w-4 h-4 text-amber-400 shrink-0" />
+              <p className="text-xs text-amber-100 leading-snug">
+                Please verify your email (<span className="font-mono">{fbUser.email}</span>) via Inbox or Spam folder.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await sendEmailVerification(fbUser, { url: window.location.origin });
+                    notify('Verification email sent! Check Inbox & Spam.', 'success');
+                  } catch {
+                    notify('Please wait a minute before resending the email.', 'info');
+                  }
+                }}
+                className="h-7 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
+              >
+                Resend
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await fbUser.reload();
+                    if (auth.currentUser?.emailVerified) {
+                      setEmailVerifiedOverride(true);
+                      notify('Email verified successfully!', 'success');
+                    } else {
+                      notify('Not verified yet. Open the link in your email first.', 'info');
+                    }
+                  } catch {
+                    notify('Could not check right now. Try again shortly.', 'error');
+                  }
+                }}
+                className="h-7 px-3 rounded-lg bg-zinc-900 border border-amber-500/40 text-amber-200 font-semibold text-[11px] whitespace-nowrap cursor-pointer"
+              >
+                I Verified
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-28 md:pb-14">
         <Suspense fallback={<ViewFallback />}>
@@ -783,7 +834,12 @@ function AppContent() {
       {/* Modals */}
       <AuthModal
         open={authOpen}
-        onClose={() => setAuthOpen(false)}
+        onClose={() => {
+          setAuthOpen(false);
+          if (auth.currentUser?.emailVerified) {
+            setEmailVerifiedOverride(true);
+          }
+        }}
         onNotify={notify}
         signupBonusAmount={effectiveSignupBonus}
         initialMode={authInitialMode}
