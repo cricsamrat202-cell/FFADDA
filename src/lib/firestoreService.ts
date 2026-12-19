@@ -80,20 +80,40 @@ export function getEffectiveSignupBonus(config?: Partial<PlatformConfig> | null)
   return SIGNUP_BONUS_AMOUNT;
 }
 
-export async function ensureUserDocuments(user: {
-  uid: string;
-  email: string | null;
-  emailVerified: boolean;
-  displayName: string | null;
-  phoneNumber?: string | null;
-}): Promise<{
+type EnsureUserResult = {
   publicProfile: PublicProfile;
   privateUser: PrivateUser;
   wallet: Wallet;
   isAdmin: boolean;
   signupBonusAwarded?: boolean;
   signupBonusAmount?: number;
-}> {
+};
+
+const inFlightEnsure = new Map<string, Promise<EnsureUserResult>>();
+
+export function ensureUserDocuments(user: {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  displayName: string | null;
+  phoneNumber?: string | null;
+}): Promise<EnsureUserResult> {
+  const existing = inFlightEnsure.get(user.uid);
+  if (existing) return existing;
+  const run = ensureUserDocumentsInternal(user).finally(() => {
+    inFlightEnsure.delete(user.uid);
+  });
+  inFlightEnsure.set(user.uid, run);
+  return run;
+}
+
+async function ensureUserDocumentsInternal(user: {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  displayName: string | null;
+  phoneNumber?: string | null;
+}): Promise<EnsureUserResult> {
   const uid = user.uid;
   const email = user.email || '';
   const phone = (user.phoneNumber || '').slice(0, 24);
@@ -235,7 +255,7 @@ export async function ensureUserDocuments(user: {
     const bonusAlreadyClaimed = Boolean(
       priorTxSnap && priorTxSnap.docs.some((d) => (d.data() as { type?: string }).type === 'signup_bonus')
     );
-    let bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
+    const bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
     wallet = {
       userId: uid,
       availableBalance: bonusAmount,
@@ -245,43 +265,30 @@ export async function ensureUserDocuments(user: {
       mode: 'LIVE',
     };
     try {
-      try {
-        await setDoc(walletRef, {
-          ...wallet,
+      const batch = writeBatch(db);
+      batch.set(walletRef, {
+        ...wallet,
+        updatedAt: serverTimestamp(),
+      });
+      if (bonusAmount > 0) {
+        batch.set(doc(db, 'transactions', `signup_bonus_${uid}`), {
+          userId: uid,
+          userIgn: publicProfile.ign.slice(0, 40),
+          type: 'signup_bonus',
+          amount: bonusAmount,
+          status: 'Paid',
+          paymentMethod: 'Signup Bonus',
+          utrOrRef: 'SIGNUP_BONUS',
+          remarks: `Welcome ₹${bonusAmount} automatic signup bonus added directly to Deposit balance`,
+          walletMode: 'LIVE',
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
-      } catch (firstErr) {
-        if (bonusAmount > 0) {
-          bonusAmount = 0;
-          wallet = { ...wallet, availableBalance: 0 };
-          await setDoc(walletRef, {
-            ...wallet,
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          throw firstErr;
-        }
       }
+      await batch.commit();
       if (bonusAmount > 0) {
         signupBonusAwarded = true;
         signupBonusAmount = bonusAmount;
-        try {
-          await setDoc(doc(db, 'transactions', `signup_bonus_${uid}`), {
-            userId: uid,
-            userIgn: publicProfile.ign.slice(0, 40),
-            type: 'signup_bonus',
-            amount: bonusAmount,
-            status: 'Paid',
-            paymentMethod: 'Signup Bonus',
-            utrOrRef: 'SIGNUP_BONUS',
-            remarks: `Welcome ₹${bonusAmount} automatic signup bonus added directly to Deposit balance`,
-            walletMode: 'LIVE',
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } catch {
-          // non-fatal ledger log
-        }
         await sendUserNotification(
           uid,
           `Welcome Bonus ₹${bonusAmount} Added!`,
@@ -294,6 +301,55 @@ export async function ensureUserDocuments(user: {
     }
   } else {
     wallet = walletSnap.data() as Wallet;
+    // One-time automatic backfill if wallet was created at ₹0 during the earlier rules bug
+    if (
+      (wallet.availableBalance || 0) === 0 &&
+      (wallet.winningBalance || 0) === 0 &&
+      (wallet.reservedBalance || 0) === 0
+    ) {
+      try {
+        const [liveConfig, priorTxSnap] = await Promise.all([
+          loadPlatformConfig(true),
+          getDocs(query(collection(db, 'transactions'), where('userId', '==', uid), limit(25))).catch(() => null),
+        ]);
+        const bonusAlreadyClaimed = Boolean(
+          priorTxSnap && priorTxSnap.docs.some((d) => (d.data() as { type?: string }).type === 'signup_bonus')
+        );
+        const bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
+        if (bonusAmount > 0 && priorTxSnap) {
+          const batch = writeBatch(db);
+          batch.update(walletRef, {
+            availableBalance: bonusAmount,
+            updatedAt: serverTimestamp(),
+          });
+          batch.set(doc(db, 'transactions', `signup_bonus_${uid}`), {
+            userId: uid,
+            userIgn: publicProfile.ign.slice(0, 40),
+            type: 'signup_bonus',
+            amount: bonusAmount,
+            status: 'Paid',
+            paymentMethod: 'Signup Bonus',
+            utrOrRef: 'SIGNUP_BONUS',
+            remarks: `Welcome ₹${bonusAmount} automatic signup bonus added directly to Deposit balance`,
+            walletMode: wallet.mode || 'LIVE',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          await batch.commit();
+          wallet = { ...wallet, availableBalance: bonusAmount };
+          signupBonusAwarded = true;
+          signupBonusAmount = bonusAmount;
+          await sendUserNotification(
+            uid,
+            `Welcome Bonus ₹${bonusAmount} Added!`,
+            `₹${bonusAmount} automatic signup bonus has been added directly to your Deposit balance. Join any tournament now!`,
+            'wallet'
+          );
+        }
+      } catch {
+        // non-fatal if already claimed or bonus disabled
+      }
+    }
   }
 
   const isAdmin = bootstrappedAdmin || Boolean(adminSnap?.exists()) || privateUser.role === 'admin';

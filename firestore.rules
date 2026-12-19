@@ -345,6 +345,17 @@ service cloud.firestore {
         : 10;
     }
 
+    function hasClaimedSignupBonus() {
+      let txId = 'signup_bonus_' + request.auth.uid;
+      return exists(/databases/$(database)/documents/transactions/$(txId));
+    }
+
+    function isClaimingSignupBonusAtomically() {
+      let txId = 'signup_bonus_' + request.auth.uid;
+      return !exists(/databases/$(database)/documents/transactions/$(txId))
+        && existsAfter(/databases/$(database)/documents/transactions/$(txId));
+    }
+
     // --- Collection Rules ---
 
     // Public non-PII profiles
@@ -518,7 +529,7 @@ service cloud.firestore {
             incoming().availableBalance == 0
             || (
               incoming().availableBalance == getEffectiveSignupBonus()
-              && !exists(/databases/$(database)/documents/transactions/('signup_bonus_' + request.auth.uid))
+              && !hasClaimedSignupBonus()
             )
           )
           && incoming().winningBalance == 0
@@ -530,6 +541,19 @@ service cloud.firestore {
         && incoming().userId == existing().userId
         && (
           isAdmin()
+          || (
+            // One-time atomic signup bonus credit for wallets created at ₹0 with no prior bonus
+            isOwner(userId)
+            && isClaimingSignupBonusAtomically()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'updatedAt'])
+            && incoming().mode == existing().mode
+            && existing().availableBalance == 0
+            && incoming().availableBalance > 0
+            && incoming().availableBalance == getEffectiveSignupBonus()
+            && incoming().winningBalance == existing().winningBalance
+            && incoming().reservedBalance == existing().reservedBalance
+            && incoming().updatedAt == request.time
+          )
           || (
             // Player reserving winning balance for a withdrawal (strict zero-sum conservation)
             isOwner(userId)
