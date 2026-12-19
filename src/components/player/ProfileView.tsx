@@ -1,0 +1,437 @@
+import React, { useState } from 'react';
+import {
+  LogOut,
+  Shield,
+  Trophy,
+  Gift,
+  Bell,
+  HelpCircle,
+  Bot,
+  FileText,
+  ChevronRight,
+  Save,
+  Edit3,
+  Copy,
+  Check,
+  AlertCircle,
+} from 'lucide-react';
+import { signOut } from 'firebase/auth';
+import { auth } from '../../firebase';
+import type { PrivateUser, PublicProfile, SubView } from '../../types';
+import { ASSETS, formatDateTime } from '../../lib/constants';
+import { updateProfileInfo } from '../../lib/firestoreService';
+import { SafeImage } from '../SafeImage';
+import { PWAInstallButton } from '../PWAInstallButton';
+
+interface ProfileViewProps {
+  signedIn: boolean;
+  profile: PublicProfile | null;
+  privateUser: PrivateUser | null;
+  isAdmin: boolean;
+  unreadNotifications: number;
+  onRequireAuth: () => void;
+  onOpenSubView: (view: SubView) => void;
+  onRefresh: () => Promise<void>;
+  onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  signedIn,
+  profile,
+  privateUser,
+  isAdmin,
+  unreadNotifications,
+  onRequireAuth,
+  onOpenSubView,
+  onRefresh,
+  onNotify,
+}) => {
+  const [editing, setEditing] = useState(false);
+  const [ign, setIgn] = useState(profile?.ign || '');
+  const [ffUid, setFfUid] = useState(profile?.freeFireUid || '');
+  const [displayName, setDisplayName] = useState(privateUser?.displayName || '');
+  const [syncSameName, setSyncSameName] = useState(true);
+  const [phone, setPhone] = useState(privateUser?.phone || '');
+  const [payoutMethod, setPayoutMethod] = useState(privateUser?.payoutMethod || 'Demo Payout');
+  const [payoutHandle, setPayoutHandle] = useState(privateUser?.payoutHandle || '');
+  const [copiedUid, setCopiedUid] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const openEditor = () => {
+    const currentIgn = profile?.ign || '';
+    const currentDisplay = privateUser?.displayName || '';
+    setIgn(currentIgn);
+    setFfUid(profile?.freeFireUid || '');
+    setDisplayName(currentDisplay || currentIgn);
+    setSyncSameName(!currentDisplay || currentDisplay === currentIgn);
+    setPhone(privateUser?.phone || '');
+    setPayoutMethod(privateUser?.payoutMethod || 'Demo Payout');
+    setPayoutHandle(privateUser?.payoutHandle || '');
+    setEditing(true);
+  };
+
+  const handleCopyUid = async () => {
+    if (!profile?.freeFireUid) return;
+    try {
+      await navigator.clipboard.writeText(profile.freeFireUid);
+      setCopiedUid(true);
+      onNotify('FF ID / Game ID copied.', 'info');
+      setTimeout(() => setCopiedUid(false), 1800);
+    } catch {
+      onNotify('Copy failed. Please copy manually.', 'error');
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const cleanIgn = ign.trim();
+    const cleanUid = ffUid.replace(/\D/g, '');
+    if (cleanIgn.length < 2) {
+      onNotify('FF Name must be at least 2 characters.', 'error');
+      return;
+    }
+    if (cleanUid.length < 5) {
+      onNotify('FF ID / Game ID must be 5 to 20 digits.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      await updateProfileInfo(profile.uid, {
+        ign: cleanIgn,
+        freeFireUid: cleanUid,
+        displayName: syncSameName ? cleanIgn : displayName.trim() || cleanIgn,
+        phone,
+        payoutMethod,
+        payoutHandle,
+      });
+      await onRefresh();
+      setEditing(false);
+      onNotify('FF ID, Name & Profile updated successfully!', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Update failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!signedIn || !profile || !privateUser) {
+    return (
+      <div className="space-y-6">
+        <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-10 text-center space-y-3">
+          <h1 className="text-3xl font-display font-bold text-zinc-100">Player Profile</h1>
+          <p className="text-sm text-zinc-400">
+            Sign in to save your Free Fire UID, manage referrals, track winnings, and contact support.
+          </p>
+          <button
+            type="button"
+            onClick={onRequireAuth}
+            className="h-11 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
+          >
+            Sign In / Create Account
+          </button>
+        </div>
+
+        <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img src="/pwa-192x192.png" alt="App Icon" className="w-11 h-11 rounded-xl border border-zinc-700 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-zinc-100 truncate">Install FF ADDA App</p>
+              <p className="text-xs text-zinc-400 truncate">Add to your Android / iPhone home screen</p>
+            </div>
+          </div>
+          <PWAInstallButton />
+        </div>
+
+        <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
+          {[
+            { view: 'leaderboard' as const, label: 'Leaderboard & Results', icon: Trophy },
+            { view: 'ai' as const, label: 'AI Smart Assistant', icon: Bot },
+            { view: 'support' as const, label: 'Help Center & Support', icon: HelpCircle },
+            { view: 'legal' as const, label: 'Legal, Fair Play & Refund Policy', icon: FileText },
+          ].map(({ view, label, icon: Icon }) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => onOpenSubView(view)}
+              className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3">
+                <Icon className="w-4 h-4 text-orange-400" />
+                {label}
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-500" />
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <SafeImage
+              src={profile.avatarUrl || ASSETS.defaultAvatar}
+              alt={profile.ign}
+              className="w-16 h-16 rounded-2xl object-cover border border-zinc-700 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs text-zinc-400">
+                <span className="capitalize">{privateUser.role}</span>
+                <span>·</span>
+                <span className={profile.accountStatus === 'active' ? 'text-[#A3FF12]' : 'text-red-400'}>
+                  {profile.accountStatus}
+                </span>
+              </div>
+              <h1 className="text-3xl font-display font-bold text-zinc-100 truncate">{profile.ign}</h1>
+              <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                <p className="text-xs text-zinc-300 font-mono tabular-nums">
+                  FF ID / Game ID: <span className="text-[#A3FF12] font-semibold">{profile.freeFireUid}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={handleCopyUid}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[10px] text-zinc-200 cursor-pointer"
+                  aria-label="Copy FF ID"
+                >
+                  {copiedUid ? <Check className="w-3 h-3 text-[#A3FF12]" /> : <Copy className="w-3 h-3" />}
+                  {copiedUid ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Joined {formatDateTime(privateUser.createdAt)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {!editing && (
+              <button
+                type="button"
+                onClick={openEditor}
+                className="h-10 px-4 rounded-xl bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit FF ID / Name
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="h-10 px-4 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-red-500/40 text-xs font-medium text-red-400 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 mt-5 pt-5 border-t border-zinc-800">
+          <div>
+            <p className="text-[11px] text-zinc-500">Matches</p>
+            <p className="text-2xl font-display font-bold text-zinc-100 tabular-nums">{profile.matchesPlayed}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500">Total Kills</p>
+            <p className="text-2xl font-display font-bold text-orange-400 tabular-nums">{profile.totalKills}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-zinc-500">Wins</p>
+            <p className="text-2xl font-display font-bold text-[#A3FF12] tabular-nums">{profile.totalWins}</p>
+          </div>
+        </div>
+      </div>
+
+      {editing && (
+        <form onSubmit={handleSave} className="bg-[#111115] border border-orange-500/40 rounded-2xl p-5 space-y-4">
+          <div className="space-y-2">
+            <h2 className="text-2xl font-display font-bold text-zinc-100">Edit Free Fire ID &amp; Profile</h2>
+            <div className="rounded-xl bg-orange-500/10 border border-orange-500/30 px-3.5 py-2.5 flex items-start gap-2.5 text-[11px] text-orange-200 leading-relaxed">
+              <AlertCircle className="w-4 h-4 text-orange-400 shrink-0 mt-0.5" />
+              <p>
+                Apnar <strong>Free Fire ID (Game ID)</strong> ar <strong>FF Name (IGN)</strong> game-er sathe ekdom same to same rakhun. Match result, kill count ar prize verification er somoy Admin ei ID ar Name milabe.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-300 font-medium">FF Name / In-Game Name (Same as Free Fire) *</span>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={40}
+                value={ign}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setIgn(val);
+                  if (syncSameName) setDisplayName(val);
+                }}
+                placeholder="BLAZE_IND"
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-300 font-medium">FF ID / Game ID (Free Fire UID) *</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                required
+                minLength={5}
+                maxLength={20}
+                value={ffUid}
+                onChange={(e) => setFfUid(e.target.value.replace(/\D/g, '').slice(0, 20))}
+                placeholder="184920331"
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm font-mono text-zinc-100"
+              />
+            </label>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={syncSameName}
+              onChange={(e) => {
+                setSyncSameName(e.target.checked);
+                if (e.target.checked) setDisplayName(ign);
+              }}
+              className="accent-orange-500 w-4 h-4"
+            />
+            Keep Account Display Name same as my FF Name (Recommended)
+          </label>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {!syncSameName && (
+              <label className="block space-y-1">
+                <span className="text-xs text-zinc-400">Account Display Name</span>
+                <input
+                  type="text"
+                  value={displayName}
+                  maxLength={80}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+                />
+              </label>
+            )}
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-400">Phone Number (optional)</span>
+              <input
+                type="tel"
+                value={phone}
+                maxLength={24}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 ..."
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-400">Preferred Payout Method</span>
+              <select
+                value={payoutMethod}
+                onChange={(e) => setPayoutMethod(e.target.value)}
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+              >
+                <option value="Demo Payout">Demo Payout</option>
+                <option value="UPI">UPI</option>
+                <option value="Bank Transfer">Bank Transfer</option>
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-400">Payout Handle (UPI ID)</span>
+              <input
+                type="text"
+                value={payoutHandle}
+                maxLength={120}
+                onChange={(e) => setPayoutHandle(e.target.value)}
+                placeholder="yourname@okaxis"
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+              />
+            </label>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={busy}
+              className="h-10 px-5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-semibold text-xs inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              {busy ? 'Saving...' : 'Save Changes'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="h-10 px-4 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-zinc-300 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {isAdmin && (
+        <button
+          type="button"
+          onClick={() => onOpenSubView('admin')}
+          className="w-full bg-[#111115] border border-orange-500/50 hover:bg-orange-500/10 rounded-2xl p-4 flex items-center justify-between transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3 text-left">
+            <Shield className="w-5 h-5 text-orange-400" />
+            <div>
+              <p className="text-sm font-semibold text-zinc-100">Open Admin Dashboard</p>
+              <p className="text-xs text-zinc-400">
+                Manage tournaments, rooms, payments, players, results, AI analytics & Five Checks Security Center.
+              </p>
+            </div>
+          </div>
+          <ChevronRight className="w-5 h-5 text-orange-400" />
+        </button>
+      )}
+
+      <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <img src="/pwa-192x192.png" alt="App Icon" className="w-11 h-11 rounded-xl border border-zinc-700 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-zinc-100 truncate">Install FF ADDA App</p>
+            <p className="text-xs text-zinc-400 truncate">Fast full-screen Android & iOS app</p>
+          </div>
+        </div>
+        <PWAInstallButton />
+      </div>
+
+      <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
+        {[
+          { view: 'leaderboard' as const, label: 'Leaderboard & Results', sub: 'Official points & winners', icon: Trophy },
+          { view: 'referrals' as const, label: 'Referrals & Rewards', sub: `Code: ${profile.referralCode}`, icon: Gift },
+          {
+            view: 'notifications' as const,
+            label: 'Notifications',
+            sub: unreadNotifications > 0 ? `${unreadNotifications} unread` : 'All caught up',
+            icon: Bell,
+          },
+          { view: 'ai' as const, label: 'AI Smart Assistant', sub: 'English · Hindi · Bengali', icon: Bot },
+          { view: 'support' as const, label: 'Help Center & Support', sub: 'FAQ & ticket history', icon: HelpCircle },
+          { view: 'legal' as const, label: 'Legal & Compliance Policies', sub: 'Terms, Privacy, Refund & Fair Play', icon: FileText },
+        ].map(({ view, label, sub, icon: Icon }) => (
+          <button
+            key={view}
+            type="button"
+            onClick={() => onOpenSubView(view)}
+            className="w-full h-16 px-4 flex items-center justify-between text-left hover:bg-zinc-900/50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Icon className="w-4 h-4 text-orange-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-zinc-100 truncate">{label}</p>
+                <p className="text-xs text-zinc-500 truncate">{sub}</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,732 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck } from 'lucide-react';
+import { auth, db } from './firebase';
+import {
+  DEFAULT_DEPOSIT_NOTE,
+  DEFAULT_REFERRAL_REWARD,
+  DEFAULT_UPI_ID,
+  DEFAULT_UPI_PAYEE,
+  DEFAULT_WHATSAPP_MESSAGE,
+  DEFAULT_WHATSAPP_NUMBER,
+} from './lib/constants';
+import { showPhoneNotification } from './lib/phoneNotifications';
+import {
+  ensureUserDocuments,
+  isUserAdminEmail,
+  loadAnnouncements,
+  loadPlatformConfig,
+  loadPlayerData,
+  loadPublicLeaderboard,
+  loadTournaments,
+} from './lib/firestoreService';
+import type {
+  Announcement,
+  AppNotification,
+  LeaderboardEntry,
+  PlatformConfig,
+  PlayerTab,
+  PrivateUser,
+  PublicProfile,
+  ReferralRecord,
+  SubView,
+  SupportRequest,
+  Tournament,
+  TournamentRegistration,
+  TransactionRecord,
+  Wallet,
+  WithdrawalRequest,
+} from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { AuthModal } from './components/AuthModal';
+import { ToastStack, type ToastMessage } from './components/Toast';
+import { WhatsAppWidget } from './components/WhatsAppWidget';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { HomeView } from './components/player/HomeView';
+import { TournamentsView } from './components/player/TournamentsView';
+import { MyMatchesView } from './components/player/MyMatchesView';
+import { WalletView } from './components/player/WalletView';
+import { ProfileView } from './components/player/ProfileView';
+import { TournamentDetailModal } from './components/player/TournamentDetailModal';
+import { LeaderboardView } from './components/player/LeaderboardView';
+import { ReferralsView } from './components/player/ReferralsView';
+import { NotificationsView } from './components/player/NotificationsView';
+import { SupportView } from './components/player/SupportView';
+import { AiAssistantView } from './components/player/AiAssistantView';
+import { LegalComplianceView } from './components/player/LegalComplianceView';
+import { AdminDashboard } from './components/admin/AdminDashboard';
+
+const INITIAL_CONFIG: PlatformConfig = {
+  whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
+  whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
+  referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+  paidTournamentsEnabled: true,
+  cashPrizesEnabled: true,
+  upiId: DEFAULT_UPI_ID,
+  upiPayeeName: DEFAULT_UPI_PAYEE,
+  customQrUrl: '',
+  minDeposit: 10,
+  maxDeposit: 50000,
+  minWithdrawal: 50,
+  livePaymentsEnabled: true,
+  depositNote: DEFAULT_DEPOSIT_NOTE,
+  complianceChecks: {
+    indianStateLawsVerified: true,
+    age18PolicyAccepted: true,
+    paymentGatewayApproved: true,
+    garenaRulesVerified: true,
+    legalDocsPublished: true,
+  },
+};
+
+function isAdminUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const params = new URLSearchParams(window.location.search);
+  return (
+    path === '/admin' ||
+    path.endsWith('/admin') ||
+    params.get('view') === 'admin' ||
+    params.get('admin') === '1' ||
+    window.location.hash === '#admin'
+  );
+}
+
+function AppContent() {
+  const [authReady, setAuthReady] = useState(false);
+  const [fbUser, setFbUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<PublicProfile | null>(null);
+  const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
+  const [wallet, setWallet] = useState<Wallet | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<PlayerTab>('home');
+  const [subView, setSubView] = useState<SubView>(() => (isAdminUrl() ? 'admin' : null));
+  const [adminCheckDone, setAdminCheckDone] = useState(false);
+  const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const [tournaments, setTournaments] = useState<Tournament[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [config, setConfig] = useState<PlatformConfig>(INITIAL_CONFIG);
+
+  const [registrations, setRegistrations] = useState<TournamentRegistration[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [referrals, setReferrals] = useState<ReferralRecord[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [tickets, setTickets] = useState<SupportRequest[]>([]);
+
+  const notify = useCallback((text: string, tone: 'success' | 'error' | 'info' = 'info') => {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, text, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4500);
+  }, []);
+
+  const refreshPublic = useCallback(async () => {
+    try {
+      const [tList, aList, lbList, cfg] = await Promise.all([
+        loadTournaments(),
+        loadAnnouncements(),
+        loadPublicLeaderboard(),
+        loadPlatformConfig(),
+      ]);
+      setTournaments(tList);
+      setAnnouncements(aList);
+      setLeaderboard(lbList);
+      setConfig(cfg);
+    } catch {
+      // Keep UI responsive while offline or initializing
+    }
+  }, []);
+
+  const refreshPlayer = useCallback(async (user: User | null) => {
+    if (!user) {
+      setProfile(null);
+      setPrivateUser(null);
+      setWallet(null);
+      setIsAdmin(false);
+      setRegistrations([]);
+      setTransactions([]);
+      setWithdrawals([]);
+      setReferrals([]);
+      setNotifications([]);
+      setTickets([]);
+      return;
+    }
+    const verifiedOwner = isUserAdminEmail(user.email, user.emailVerified);
+    if (verifiedOwner) {
+      setIsAdmin(true);
+      setAdminCheckDone(true);
+    }
+    try {
+      const ensured = await ensureUserDocuments({
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified,
+        displayName: user.displayName,
+      });
+      setProfile(ensured.publicProfile);
+      setPrivateUser(ensured.privateUser);
+      setWallet(ensured.wallet);
+      setIsAdmin(ensured.isAdmin || verifiedOwner);
+      setAdminCheckDone(true);
+
+      const pData = await loadPlayerData(user.uid);
+      setRegistrations(pData.registrations);
+      setTransactions(pData.transactions);
+      setWithdrawals(pData.withdrawals);
+      setReferrals(pData.referrals);
+      setNotifications(pData.notifications);
+      setTickets(pData.tickets);
+    } catch (err) {
+      if (verifiedOwner) {
+        setIsAdmin(true);
+      }
+      setAdminCheckDone(true);
+      const msg = err instanceof Error ? err.message : '';
+      if (msg && !/offline|unavailable|network|fetch/i.test(msg)) {
+        notify('Could not sync account data right now. Please try again shortly.', 'error');
+      }
+    }
+  }, [notify]);
+
+  const refreshAll = useCallback(async () => {
+    await Promise.all([refreshPublic(), refreshPlayer(auth.currentUser)]);
+  }, [refreshPublic, refreshPlayer]);
+
+  useEffect(() => {
+    void refreshPublic();
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d: { aiConfigured?: boolean }) => setAiConfigured(Boolean(d.aiConfigured)))
+      .catch(() => setAiConfigured(false));
+
+    const timer = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        setNowMs(Date.now());
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [refreshPublic]);
+
+  useEffect(() => {
+    const canonicalHref = window.location.origin + window.location.pathname;
+    let link = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!link) {
+      link = document.createElement('link');
+      link.rel = 'canonical';
+      document.head.appendChild(link);
+    }
+    link.href = canonicalHref;
+    let ogUrl = document.querySelector('meta[property="og:url"]') as HTMLMetaElement | null;
+    if (!ogUrl) {
+      ogUrl = document.createElement('meta');
+      ogUrl.setAttribute('property', 'og:url');
+      document.head.appendChild(ogUrl);
+    }
+    ogUrl.content = canonicalHref;
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFbUser(user);
+      setAuthReady(true);
+      if (!user) setAdminCheckDone(true);
+      else setAdminCheckDone(false);
+      void refreshPlayer(user);
+    });
+    return unsub;
+  }, [refreshPlayer]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setSubView(isAdminUrl() ? 'admin' : null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Real-time listener for incoming notifications -> fires phone OS banner + toast when new alert arrives!
+  useEffect(() => {
+    if (!fbUser?.uid) return;
+    const seenIds = new Set<string>();
+    let initialLoadDone = false;
+
+    const q = query(
+      collection(db, 'notifications'),
+      where('userId', '==', fbUser.uid),
+      limit(40)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AppNotification, 'id'>),
+        }));
+        setNotifications(list);
+
+        if (!initialLoadDone) {
+          list.forEach((n) => seenIds.add(n.id));
+          initialLoadDone = true;
+          return;
+        }
+
+        for (const n of list) {
+          if (!seenIds.has(n.id)) {
+            seenIds.add(n.id);
+            if (!n.read) {
+              notify(`${n.title}: ${n.message}`, 'info');
+              void showPhoneNotification(n.title, n.message, n.id);
+            }
+          }
+        }
+      },
+      () => {
+        // Keep app usable if offline
+      }
+    );
+    return unsub;
+  }, [fbUser?.uid, notify]);
+
+  const registeredIds = useMemo(
+    () => new Set(registrations.filter((r) => r.status === 'Confirmed').map((r) => r.tournamentId)),
+    [registrations]
+  );
+
+  const unreadNotifications = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const myResults = useMemo(
+    () => (profile ? leaderboard.filter((l) => l.userId === profile.uid || l.freeFireUid === profile.freeFireUid) : []),
+    [leaderboard, profile]
+  );
+
+  const exitAdminRoute = () => {
+    setSubView(null);
+    if (typeof window !== 'undefined' && isAdminUrl()) {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
+  // Dedicated permanent /admin route
+  if (subView === 'admin') {
+    if (!authReady || (fbUser && !adminCheckDone)) {
+      return (
+        <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
+          <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-8 text-center space-y-2 max-w-sm w-full">
+            <ShieldCheck className="w-8 h-8 text-orange-400 mx-auto animate-pulse" />
+            <h1 className="text-xl font-display font-bold">FF ADDA Admin</h1>
+            <p className="text-xs text-zinc-400">Verifying owner access...</p>
+          </div>
+        </div>
+      );
+    }
+    if (!fbUser) {
+      return (
+        <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
+          <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+          <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} onNotify={notify} />
+          <div className="bg-[#111115] border border-orange-500/40 rounded-2xl p-8 text-center space-y-4 max-w-md w-full">
+            <ShieldCheck className="w-10 h-10 text-[#A3FF12] mx-auto" />
+            <div className="space-y-1">
+              <p className="text-xs text-orange-400 font-semibold uppercase tracking-wider">Owner Control Panel</p>
+              <h1 className="text-3xl font-display font-extrabold text-zinc-100">FF ADDA Admin</h1>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Sign in with your verified owner account (<span className="font-mono text-zinc-200">cricsamrat202@gmail.com</span>) to access deposits, withdrawals, QR settings, and full website controls.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setAuthOpen(true)}
+                className="h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
+              >
+                Sign In as Owner
+              </button>
+              <button
+                type="button"
+                onClick={exitAdminRoute}
+                className="h-10 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-zinc-600 text-xs text-zinc-300 cursor-pointer"
+              >
+                Back to FF ADDA
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    if (!isAdmin) {
+      return (
+        <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
+          <div className="bg-[#111115] border border-red-500/40 rounded-2xl p-8 text-center space-y-4 max-w-md w-full">
+            <ShieldCheck className="w-10 h-10 text-red-400 mx-auto" />
+            <div className="space-y-1">
+              <h1 className="text-2xl font-display font-bold text-zinc-100">Owner Access Required</h1>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Signed in as <span className="font-mono text-zinc-200">{fbUser.email}</span>. Only the authorized owner account can open the FF ADDA Admin Panel.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={exitAdminRoute}
+              className="h-10 px-5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-orange-500/50 text-xs font-semibold text-zinc-100 cursor-pointer"
+            >
+              Back to Player App
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <>
+        <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+        <AdminDashboard
+          config={config}
+          aiConfigured={aiConfigured}
+          onExit={exitAdminRoute}
+          onPlatformRefresh={refreshPublic}
+          onNotify={notify}
+        />
+      </>
+    );
+  }
+
+  const goTab = (tab: PlayerTab) => {
+    exitAdminRoute();
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openSubView = (view: SubView) => {
+    if (view === 'admin') {
+      if (!isAdmin) {
+        notify('Admin access required.', 'error');
+        return;
+      }
+      if (typeof window !== 'undefined' && !isAdminUrl()) {
+        window.history.pushState({}, '', '/admin');
+      }
+    }
+    setSubView(view);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col">
+      <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+
+      {/* 3-Zone Top Bar */}
+      <header className="sticky top-0 z-30 h-14 bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-800/80">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => goTab('home')}
+            className="text-xl font-display font-extrabold tracking-tight text-zinc-100 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            FF <span className="text-orange-500">ADDA</span>
+          </button>
+
+          {/* Zone 2: Desktop Navigation Links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">
+            <button
+              type="button"
+              onClick={() => goTab('home')}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !subView && activeTab === 'home' ? 'text-orange-400' : ''
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => goTab('tournaments')}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !subView && activeTab === 'tournaments' ? 'text-orange-400' : ''
+              }`}
+            >
+              Tournaments
+            </button>
+            <button
+              type="button"
+              onClick={() => goTab('matches')}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !subView && activeTab === 'matches' ? 'text-orange-400' : ''
+              }`}
+            >
+              My Matches
+            </button>
+            <button
+              type="button"
+              onClick={() => goTab('wallet')}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !subView && activeTab === 'wallet' ? 'text-orange-400' : ''
+              }`}
+            >
+              Wallet
+            </button>
+            <button
+              type="button"
+              onClick={() => openSubView('leaderboard')}
+              className={`hover:text-zinc-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                subView === 'leaderboard' ? 'text-orange-400' : ''
+              }`}
+            >
+              Leaderboard
+            </button>
+          </nav>
+
+          {/* Zone 3: Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact />
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => openSubView('admin')}
+                className="h-9 px-3.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                Admin Panel
+              </button>
+            )}
+            {fbUser ? (
+              <button
+                type="button"
+                onClick={() => (unreadNotifications > 0 && subView !== 'notifications' ? openSubView('notifications') : goTab('profile'))}
+                className="h-9 px-3.5 rounded-xl bg-[#111115] border border-zinc-800 hover:border-orange-500/50 text-xs font-medium text-zinc-100 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {unreadNotifications > 0 ? (
+                  <Bell className="w-3.5 h-3.5 text-[#A3FF12]" />
+                ) : (
+                  <UserIcon className="w-3.5 h-3.5 text-orange-400" />
+                )}
+                <span className="max-w-[110px] truncate">{profile?.ign || 'Profile'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!authReady}
+                onClick={() => setAuthOpen(true)}
+                className="h-9 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                Sign In
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-6 pb-28 md:pb-14">
+        {subView === 'leaderboard' && (
+          <LeaderboardView entries={leaderboard} onBack={() => setSubView(null)} />
+        )}
+        {subView === 'referrals' && (
+          <ReferralsView
+            profile={profile}
+            referrals={referrals}
+            rewardAmount={config.referralRewardAmount}
+            onBack={() => setSubView(null)}
+            onRequireAuth={() => setAuthOpen(true)}
+            onRefresh={() => refreshPlayer(fbUser)}
+            onNotify={notify}
+          />
+        )}
+        {subView === 'notifications' && (
+          <NotificationsView
+            notifications={notifications}
+            onBack={() => setSubView(null)}
+            onRefresh={() => refreshPlayer(fbUser)}
+            onNotify={notify}
+          />
+        )}
+        {subView === 'support' && (
+          <SupportView
+            profile={profile}
+            tickets={tickets}
+            whatsappNumber={config.whatsappNumber}
+            whatsappMessage={config.whatsappDefaultMessage}
+            onBack={() => setSubView(null)}
+            onRequireAuth={() => setAuthOpen(true)}
+            onRefresh={() => refreshPlayer(fbUser)}
+            onNotify={notify}
+          />
+        )}
+        {subView === 'ai' && (
+          <AiAssistantView
+            tournaments={tournaments}
+            aiConfigured={aiConfigured}
+            onBack={() => setSubView(null)}
+          />
+        )}
+        {subView === 'legal' && (
+          <LegalComplianceView config={config} onBack={() => setSubView(null)} />
+        )}
+
+        {!subView && activeTab === 'home' && (
+          <HomeView
+            tournaments={tournaments}
+            announcements={announcements}
+            leaderboard={leaderboard}
+            registeredIds={registeredIds}
+            nowMs={nowMs}
+            onSelectTournament={setSelectedTournament}
+            onNavigateTab={goTab}
+            onOpenSubView={openSubView}
+          />
+        )}
+        {!subView && activeTab === 'tournaments' && (
+          <TournamentsView
+            tournaments={tournaments}
+            registeredIds={registeredIds}
+            nowMs={nowMs}
+            onSelectTournament={setSelectedTournament}
+          />
+        )}
+        {!subView && activeTab === 'matches' && (
+          <MyMatchesView
+            signedIn={Boolean(fbUser)}
+            registrations={registrations}
+            tournaments={tournaments}
+            myResults={myResults}
+            nowMs={nowMs}
+            onRequireAuth={() => setAuthOpen(true)}
+            onSelectTournament={setSelectedTournament}
+            onNotify={notify}
+          />
+        )}
+        {!subView && activeTab === 'wallet' && (
+          <WalletView
+            signedIn={Boolean(fbUser)}
+            profile={profile}
+            wallet={wallet}
+            config={config}
+            transactions={transactions}
+            withdrawals={withdrawals}
+            onRequireAuth={() => setAuthOpen(true)}
+            onRefresh={() => refreshPlayer(fbUser)}
+            onNotify={notify}
+          />
+        )}
+        {!subView && activeTab === 'profile' && (
+          <ProfileView
+            signedIn={Boolean(fbUser)}
+            profile={profile}
+            privateUser={privateUser}
+            isAdmin={isAdmin}
+            unreadNotifications={unreadNotifications}
+            onRequireAuth={() => setAuthOpen(true)}
+            onOpenSubView={openSubView}
+            onRefresh={() => refreshPlayer(fbUser)}
+            onNotify={notify}
+          />
+        )}
+      </main>
+
+      {/* Quiet Desktop Footer */}
+      <footer className="hidden md:block border-t border-zinc-800/80 py-6 text-xs text-zinc-500">
+        <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
+          <p>© {new Date().getFullYear()} FF ADDA · {config.livePaymentsEnabled !== false ? 'Live UPI Verification Mode · Verified by Admin.' : 'Demo Payment Mode active.'}</p>
+          <div className="flex items-center gap-5">
+            <button type="button" onClick={() => openSubView('legal')} className="hover:text-zinc-200 cursor-pointer">
+              Terms & Privacy
+            </button>
+            <button type="button" onClick={() => openSubView('support')} className="hover:text-zinc-200 cursor-pointer">
+              Help Center
+            </button>
+            <button type="button" onClick={() => openSubView('ai')} className="hover:text-zinc-200 cursor-pointer">
+              AI Assistant
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* Fixed Mobile Bottom Navigation (5 required destinations) */}
+      <nav
+        aria-label="Primary mobile navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#09090B]/95 backdrop-blur-md border-t border-zinc-800 pb-safe"
+      >
+        <div className="grid grid-cols-5 h-16 items-center">
+          {(
+            [
+              { id: 'home' as const, label: 'Home', icon: Home },
+              { id: 'tournaments' as const, label: 'Tournaments', icon: Swords },
+              { id: 'matches' as const, label: 'My Matches', icon: Crosshair },
+              { id: 'wallet' as const, label: 'Wallet', icon: WalletIcon },
+              { id: 'profile' as const, label: 'Profile', icon: UserIcon },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => {
+            const active = !subView && activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => goTab(id)}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
+                  active ? 'text-orange-400' : 'text-zinc-500'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="whitespace-nowrap">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Floating WhatsApp Direct Contact */}
+      <WhatsAppWidget
+        number={config.whatsappNumber}
+        defaultMessage={config.whatsappDefaultMessage}
+      />
+
+      {/* Offline Status Banner */}
+      <OfflineIndicator />
+
+      {/* Modals */}
+      <AuthModal
+        open={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onNotify={notify}
+      />
+      <TournamentDetailModal
+        tournament={selectedTournament}
+        nowMs={nowMs}
+        profile={profile}
+        wallet={wallet}
+        isRegistered={selectedTournament ? registeredIds.has(selectedTournament.id) : false}
+        onClose={() => setSelectedTournament(null)}
+        onRequireAuth={() => {
+          setSelectedTournament(null);
+          setAuthOpen(true);
+        }}
+        onEditProfile={() => {
+          setSelectedTournament(null);
+          goTab('profile');
+        }}
+        onRefresh={refreshAll}
+        onNotify={notify}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}

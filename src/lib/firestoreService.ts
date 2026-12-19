@@ -1,0 +1,1559 @@
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  getDocs,
+  writeBatch,
+  serverTimestamp,
+  increment,
+} from 'firebase/firestore';
+import { db, auth, OperationType, handleFirestoreError } from '../firebase';
+import {
+  ASSETS,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  DEFAULT_DEPOSIT_NOTE,
+  DEFAULT_REFERRAL_REWARD,
+  DEFAULT_UPI_ID,
+  DEFAULT_UPI_PAYEE,
+  DEFAULT_WHATSAPP_MESSAGE,
+  DEFAULT_WHATSAPP_NUMBER,
+  REFERRAL_MIN_DEPOSIT,
+  getPlacementPoints,
+  makeReferralCode,
+  sanitizeId,
+} from './constants';
+import type {
+  Announcement,
+  AppNotification,
+  LeaderboardEntry,
+  MatchRoom,
+  PaymentStatus,
+  PlatformConfig,
+  PrivateUser,
+  PublicProfile,
+  ReferralRecord,
+  SecurityAuditLog,
+  SecurityScanReport,
+  SupportRequest,
+  Tournament,
+  TournamentRegistration,
+  TransactionRecord,
+  Wallet,
+  WithdrawalRequest,
+} from '../types';
+
+export function isUserAdminEmail(email?: string | null, emailVerified?: boolean): boolean {
+  return Boolean(
+    email &&
+      emailVerified &&
+      email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+  );
+}
+
+export async function ensureUserDocuments(user: {
+  uid: string;
+  email: string | null;
+  emailVerified: boolean;
+  displayName: string | null;
+}): Promise<{ publicProfile: PublicProfile; privateUser: PrivateUser; wallet: Wallet; isAdmin: boolean }> {
+  const uid = user.uid;
+  const email = user.email || '';
+  const name = (user.displayName || email.split('@')[0] || 'Player').slice(0, 80);
+  const bootstrappedAdmin = isUserAdminEmail(email, user.emailVerified);
+
+  const publicRef = doc(db, 'public_profiles', uid);
+  const privateRef = doc(db, 'users', uid);
+  const walletRef = doc(db, 'wallets', uid);
+  const adminRef = doc(db, 'admins', uid);
+
+  let publicSnap;
+  let privateSnap;
+  let walletSnap;
+  let adminSnap;
+
+  try {
+    [publicSnap, privateSnap, walletSnap, adminSnap] = await Promise.all([
+      getDoc(publicRef),
+      getDoc(privateRef),
+      getDoc(walletRef),
+      getDoc(adminRef),
+    ]);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+  }
+
+  let pendingSignup: { ign?: string; freeFireUid?: string } = {};
+  try {
+    const raw = sessionStorage.getItem('ff_adda_pending_signup');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { ign?: string; freeFireUid?: string };
+      pendingSignup = parsed || {};
+      sessionStorage.removeItem('ff_adda_pending_signup');
+    }
+  } catch {
+    // ignore storage parse failures
+  }
+
+  let publicProfile: PublicProfile;
+  if (!publicSnap.exists()) {
+    const rawIgn = (pendingSignup.ign || name).trim();
+    const cleanIgn = (pendingSignup.ign ? rawIgn : rawIgn.replace(/[^a-zA-Z0-9 _-]/g, '')).slice(0, 40) || 'FFPlayer';
+    const numericSeed = String(Math.abs(uid.split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)) % 900000000 + 100000000);
+    const validPendingUid =
+      pendingSignup.freeFireUid && /^[0-9]{5,20}$/.test(pendingSignup.freeFireUid)
+        ? pendingSignup.freeFireUid
+        : undefined;
+    publicProfile = {
+      uid,
+      ign: cleanIgn.length >= 2 ? cleanIgn : 'FFPlayer',
+      freeFireUid: validPendingUid || numericSeed,
+      avatarUrl: ASSETS.defaultAvatar,
+      referralCode: makeReferralCode(cleanIgn, uid),
+      matchesPlayed: 0,
+      totalKills: 0,
+      totalWins: 0,
+      accountStatus: 'active',
+    };
+    try {
+      await setDoc(publicRef, {
+        ...publicProfile,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `public_profiles/${uid}`);
+    }
+  } else {
+    publicProfile = publicSnap.data() as PublicProfile;
+  }
+
+  let privateUser: PrivateUser;
+  if (!privateSnap.exists()) {
+    privateUser = {
+      uid,
+      displayName: (publicProfile.ign || name).slice(0, 80),
+      email,
+      phone: '',
+      role: bootstrappedAdmin ? 'admin' : 'player',
+      payoutMethod: 'Demo Payout',
+      payoutHandle: '',
+      accountStatus: 'active',
+    };
+    try {
+      await setDoc(privateRef, {
+        ...privateUser,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${uid}`);
+    }
+  } else {
+    privateUser = privateSnap.data() as PrivateUser;
+  }
+
+  let wallet: Wallet;
+  if (!walletSnap.exists()) {
+    wallet = {
+      userId: uid,
+      availableBalance: 0,
+      winningBalance: 0,
+      reservedBalance: 0,
+      currency: 'INR',
+      mode: 'DEMO',
+    };
+    try {
+      await setDoc(walletRef, {
+        ...wallet,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `wallets/${uid}`);
+    }
+  } else {
+    wallet = walletSnap.data() as Wallet;
+  }
+
+  const isAdmin = bootstrappedAdmin || adminSnap.exists() || privateUser.role === 'admin';
+  if (bootstrappedAdmin && !adminSnap.exists()) {
+    try {
+      await setDoc(adminRef, {
+        uid,
+        email,
+        grantedAt: serverTimestamp(),
+        grantedBy: 'bootstrap',
+      });
+    } catch {
+      // ignore if already synced
+    }
+  }
+
+  return { publicProfile, privateUser, wallet, isAdmin };
+}
+
+export async function logAudit(
+  category: SecurityAuditLog['category'],
+  action: string,
+  targetId: string,
+  summary: string,
+  metadata?: Record<string, unknown>
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) return;
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  try {
+    await setDoc(doc(db, 'security_audit_logs', logId), {
+      actorId: user.uid,
+      actorEmail: user.email || 'unknown',
+      category,
+      action: action.slice(0, 120),
+      targetId: sanitizeId(targetId) || 'system',
+      summary: summary.slice(0, 600),
+      ...(metadata ? { metadata } : {}),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal for secondary logging
+  }
+}
+
+export async function sendUserNotification(
+  userId: string,
+  title: string,
+  message: string,
+  category: AppNotification['category']
+): Promise<void> {
+  const id = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  try {
+    await setDoc(doc(db, 'notifications', id), {
+      userId,
+      title: title.slice(0, 100),
+      message: message.slice(0, 500),
+      category,
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // silently ignore secondary notification failures
+  }
+}
+
+export async function updateProfileInfo(
+  uid: string,
+  updates: { ign: string; freeFireUid: string; displayName: string; phone: string; payoutMethod: string; payoutHandle: string }
+): Promise<void> {
+  const cleanIgn = updates.ign.trim().slice(0, 40);
+  const cleanUid = updates.freeFireUid.replace(/\D/g, '').slice(0, 20);
+  if (cleanIgn.length < 2) throw new Error('In-game name must be at least 2 characters.');
+  if (cleanUid.length < 5) throw new Error('Free Fire UID must be 5 to 20 digits.');
+
+  try {
+    await Promise.all([
+      updateDoc(doc(db, 'public_profiles', uid), {
+        ign: cleanIgn,
+        freeFireUid: cleanUid,
+        updatedAt: serverTimestamp(),
+      }),
+      updateDoc(doc(db, 'users', uid), {
+        displayName: updates.displayName.trim().slice(0, 80) || cleanIgn,
+        phone: updates.phone.trim().slice(0, 24),
+        payoutMethod: updates.payoutMethod.trim().slice(0, 40),
+        payoutHandle: updates.payoutHandle.trim().slice(0, 120),
+        updatedAt: serverTimestamp(),
+      }),
+    ]);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+export async function registerForTournament(
+  tournament: Tournament,
+  profile: PublicProfile,
+  teamName: string,
+  wallet: Wallet
+): Promise<void> {
+  const uid = profile.uid;
+  if (tournament.status !== 'Upcoming') {
+    throw new Error('Registration is only open for upcoming tournaments.');
+  }
+  if (tournament.filledSlots >= tournament.maxSlots) {
+    throw new Error('This tournament is already full.');
+  }
+  if (tournament.entryType === 'Paid' && wallet.availableBalance < tournament.entryFee) {
+    throw new Error('Insufficient demo wallet balance for this entry fee.');
+  }
+
+  const subRegRef = doc(db, 'tournaments', tournament.id, 'registrations', uid);
+  const existingSnap = await getDoc(subRegRef);
+  if (existingSnap.exists() && (existingSnap.data() as TournamentRegistration).status === 'Confirmed') {
+    throw new Error('You are already registered for this tournament.');
+  }
+
+  const batch = writeBatch(db);
+  const regPayload = {
+    tournamentId: tournament.id,
+    tournamentTitle: tournament.title.slice(0, 100),
+    mode: tournament.mode,
+    userId: uid,
+    ign: profile.ign.slice(0, 40),
+    freeFireUid: profile.freeFireUid.slice(0, 20),
+    teamName: teamName.trim().slice(0, 60),
+    entryFeePaid: tournament.entryType === 'Paid' ? tournament.entryFee : 0,
+    slotNumber: Math.min(tournament.maxSlots, tournament.filledSlots + 1),
+    status: 'Confirmed' as const,
+    registeredAt: serverTimestamp(),
+  };
+
+  const mirrorRef = doc(db, 'registrations', `${tournament.id}_${uid}`);
+  batch.set(subRegRef, regPayload);
+  batch.set(mirrorRef, regPayload);
+  batch.update(doc(db, 'tournaments', tournament.id), {
+    filledSlots: tournament.filledSlots + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (tournament.entryType === 'Paid' && tournament.entryFee > 0) {
+    batch.update(doc(db, 'wallets', uid), {
+      availableBalance: Number((wallet.availableBalance - tournament.entryFee).toFixed(2)),
+      updatedAt: serverTimestamp(),
+    });
+    const txId = `tx_fee_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    batch.set(doc(db, 'transactions', txId), {
+      userId: uid,
+      userIgn: profile.ign.slice(0, 40),
+      type: 'entry_fee',
+      amount: tournament.entryFee,
+      status: 'Pending',
+      paymentMethod: 'Demo Wallet',
+      utrOrRef: `FEE_${tournament.id.slice(0, 12)}_${Date.now().toString().slice(-6)}`,
+      remarks: `Entry fee reserved for ${tournament.title}`.slice(0, 400),
+      walletMode: wallet.mode,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    await sendUserNotification(
+      uid,
+      'Registration Confirmed',
+      `Slot #${regPayload.slotNumber} confirmed for ${tournament.title}.`,
+      'registration'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tournaments/${tournament.id}/registrations/${uid}`);
+  }
+}
+
+export async function cancelTournamentRegistration(
+  tournament: Tournament,
+  uid: string
+): Promise<void> {
+  if (tournament.status !== 'Upcoming') {
+    throw new Error('Only upcoming registrations can be cancelled.');
+  }
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'tournaments', tournament.id, 'registrations', uid), {
+    status: 'Cancelled',
+  });
+  batch.update(doc(db, 'registrations', `${tournament.id}_${uid}`), {
+    status: 'Cancelled',
+  });
+  batch.update(doc(db, 'tournaments', tournament.id), {
+    filledSlots: Math.max(0, tournament.filledSlots - 1),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+    await sendUserNotification(
+      uid,
+      'Registration Cancelled',
+      `Your slot in ${tournament.title} was cancelled per tournament rules.`,
+      'registration'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `registrations/${tournament.id}_${uid}`);
+  }
+}
+
+export async function submitDepositRequest(
+  profile: PublicProfile,
+  amount: number,
+  paymentMethod: string,
+  utrRaw: string,
+  proofUrl: string,
+  walletMode: 'DEMO' | 'LIVE' = 'LIVE',
+  minAmount = 10,
+  maxAmount = 100000
+): Promise<void> {
+  const cleanUtr = sanitizeId(utrRaw.toUpperCase());
+  if (!Number.isFinite(amount) || amount < minAmount || amount > maxAmount) {
+    throw new Error(`Deposit amount must be between ₹${minAmount} and ₹${maxAmount}.`);
+  }
+  if (cleanUtr.length < 6) {
+    throw new Error('Enter a valid Transaction ID / UTR (minimum 6 alphanumeric characters).');
+  }
+  const trimmedProof = proofUrl.trim();
+  const isHttps = trimmedProof.startsWith('https://') && trimmedProof.length <= 500;
+  const isCompressedImg =
+    /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmedProof) &&
+    trimmedProof.length <= 450_000;
+  if (trimmedProof !== '' && !isHttps && !isCompressedImg) {
+    throw new Error('Payment proof must be an uploaded JPG/PNG/WebP screenshot or an https:// link.');
+  }
+
+  const refDoc = doc(db, 'transaction_refs', cleanUtr);
+  const existing = await getDoc(refDoc);
+  if (existing.exists()) {
+    throw new Error('This Transaction ID / UTR has already been submitted.');
+  }
+
+  const txId = `dep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const batch = writeBatch(db);
+  batch.set(refDoc, {
+    utr: cleanUtr,
+    userId: profile.uid,
+    transactionId: txId,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'transactions', txId), {
+    userId: profile.uid,
+    userIgn: profile.ign.slice(0, 40),
+    type: 'deposit',
+    amount,
+    status: 'Pending',
+    paymentMethod: paymentMethod.slice(0, 60),
+    utrOrRef: cleanUtr,
+    proofUrl: trimmedProof,
+    remarks: `Submitted via ${paymentMethod} (${walletMode}) — pending Admin verification`.slice(0, 400),
+    walletMode,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await sendUserNotification(
+      profile.uid,
+      'Deposit Request Submitted',
+      `Your ₹${amount} UPI deposit (UTR: ${cleanUtr}) is Pending admin verification.`,
+      'wallet'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `transactions/${txId}`);
+  }
+}
+
+export async function submitWithdrawalRequest(
+  profile: PublicProfile,
+  wallet: Wallet,
+  amount: number,
+  payoutMethod: WithdrawalRequest['payoutMethod'],
+  payoutDetails: string
+): Promise<void> {
+  if (!Number.isFinite(amount) || amount < 10) {
+    throw new Error('Minimum withdrawal amount is ₹10.');
+  }
+  if (amount > wallet.winningBalance) {
+    throw new Error('Amount exceeds your available winning balance.');
+  }
+  const cleanDetails = payoutDetails.trim().slice(0, 160);
+  if (cleanDetails.length < 3) {
+    throw new Error('Enter valid payout details (UPI ID or Demo reference).');
+  }
+
+  const wId = `wdr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'wallets', profile.uid), {
+    winningBalance: Number((wallet.winningBalance - amount).toFixed(2)),
+    reservedBalance: Number((wallet.reservedBalance + amount).toFixed(2)),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'withdrawals', wId), {
+    userId: profile.uid,
+    userIgn: profile.ign.slice(0, 40),
+    amount,
+    payoutMethod,
+    payoutDetails: cleanDetails,
+    status: 'Pending',
+    walletMode: wallet.mode,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await sendUserNotification(
+      profile.uid,
+      'Withdrawal Reserved',
+      `₹${amount} moved to reserved balance pending admin review.`,
+      'wallet'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `withdrawals/${wId}`);
+  }
+}
+
+export async function adminReviewDeposit(
+  tx: TransactionRecord,
+  newStatus: PaymentStatus,
+  remarks: string
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'transactions', tx.id), {
+    status: newStatus,
+    remarks: remarks.slice(0, 400),
+    reviewedBy: admin.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  // Prevent duplicate credit: only credit when transitioning from non-Approved/non-Paid to Approved
+  if (newStatus === 'Approved' && tx.status !== 'Approved' && tx.status !== 'Paid') {
+    batch.update(doc(db, 'wallets', tx.userId), {
+      availableBalance: increment(tx.amount),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    await logAudit(
+      'payment_action',
+      `Deposit ${newStatus}`,
+      tx.id,
+      `${newStatus} deposit of ₹${tx.amount} for ${tx.userIgn} (UTR ${tx.utrOrRef}).`
+    );
+    await sendUserNotification(
+      tx.userId,
+      `Deposit ${newStatus}`,
+      `Your ₹${tx.amount} deposit (Ref: ${tx.utrOrRef}) is now ${newStatus}.${remarks ? ` Note: ${remarks}` : ''}`,
+      'wallet'
+    );
+
+    // Auto 1-time Referral Bonus: when referred friend completes ₹20+ approved deposit, credit referrer ₹5 once!
+    if (
+      newStatus === 'Approved' &&
+      tx.status !== 'Approved' &&
+      tx.status !== 'Paid' &&
+      tx.amount >= REFERRAL_MIN_DEPOSIT
+    ) {
+      try {
+        const refDocRef = doc(db, 'referrals', `ref_${tx.userId}`);
+        const refSnap = await getDoc(refDocRef);
+        if (refSnap.exists()) {
+          const referral = { id: refSnap.id, ...(refSnap.data() as Omit<ReferralRecord, 'id'>) };
+          if (referral.status === 'Pending') {
+            let reward = DEFAULT_REFERRAL_REWARD;
+            try {
+              const cfgSnap = await getDoc(doc(db, 'app_config', 'platform'));
+              if (cfgSnap.exists()) {
+                const cfgAmt = Number((cfgSnap.data() as PlatformConfig).referralRewardAmount);
+                if (Number.isFinite(cfgAmt) && cfgAmt > 0) reward = cfgAmt;
+              }
+            } catch {
+              // use default ₹5
+            }
+            const refBatch = writeBatch(db);
+            refBatch.update(refDocRef, {
+              status: 'Paid',
+              rewardAmount: reward,
+            });
+            refBatch.update(doc(db, 'wallets', referral.referrerId), {
+              availableBalance: increment(reward),
+              updatedAt: serverTimestamp(),
+            });
+            const bonusTxId = `refb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+            refBatch.set(doc(db, 'transactions', bonusTxId), {
+              userId: referral.referrerId,
+              userIgn: referral.referredIgn.slice(0, 40),
+              type: 'referral_bonus',
+              amount: reward,
+              status: 'Paid',
+              paymentMethod: 'Referral Bonus',
+              utrOrRef: `REF_${referral.referralCode}_${tx.userId.slice(0, 5)}`,
+              remarks: `1-time ₹${reward} referral bonus: ${referral.referredIgn} deposited ₹${tx.amount} (₹${REFERRAL_MIN_DEPOSIT}+)`,
+              walletMode: tx.walletMode || 'LIVE',
+              reviewedBy: admin.uid,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            await refBatch.commit();
+            await sendUserNotification(
+              referral.referrerId,
+              `Referral Bonus ₹${reward} Credited!`,
+              `Your friend ${referral.referredIgn} completed a ₹${REFERRAL_MIN_DEPOSIT}+ deposit. ₹${reward} (1-time bonus) added to your wallet!`,
+              'wallet'
+            );
+            await logAudit(
+              'payment_action',
+              'Auto Referral Bonus Paid',
+              referral.id,
+              `Auto-credited ₹${reward} (1-time) to ${referral.referrerId} after ${referral.referredIgn} deposited ₹${tx.amount}.`
+            );
+          }
+        }
+      } catch {
+        // Non-fatal: deposit approval already succeeded
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `transactions/${tx.id}`);
+  }
+}
+
+export async function adminReviewWithdrawal(
+  reqItem: WithdrawalRequest,
+  newStatus: PaymentStatus,
+  payoutRef: string,
+  rejectionReason: string
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+
+  const batch = writeBatch(db);
+  const walletRef = doc(db, 'wallets', reqItem.userId);
+  batch.update(doc(db, 'withdrawals', reqItem.id), {
+    status: newStatus,
+    payoutRef: payoutRef.trim().slice(0, 80),
+    rejectionReason: rejectionReason.trim().slice(0, 400),
+    reviewedBy: admin.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  const wasOpen = ['Pending', 'Under Review', 'Approved', 'Processing'].includes(reqItem.status);
+  if (wasOpen && (newStatus === 'Rejected' || newStatus === 'Failed')) {
+    // Release reserved funds safely back to winning balance
+    batch.update(walletRef, {
+      reservedBalance: increment(-reqItem.amount),
+      winningBalance: increment(reqItem.amount),
+      updatedAt: serverTimestamp(),
+    });
+  } else if (wasOpen && newStatus === 'Paid') {
+    // Deduct finalized payout from reserved balance
+    batch.update(walletRef, {
+      reservedBalance: increment(-reqItem.amount),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    await logAudit(
+      'payment_action',
+      `Withdrawal ${newStatus}`,
+      reqItem.id,
+      `${newStatus} withdrawal of ₹${reqItem.amount} for ${reqItem.userIgn}.`
+    );
+    await sendUserNotification(
+      reqItem.userId,
+      `Withdrawal ${newStatus}`,
+      `Your ₹${reqItem.amount} withdrawal request is now ${newStatus}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}${payoutRef ? ` Ref: ${payoutRef}` : ''}`,
+      'wallet'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `withdrawals/${reqItem.id}`);
+  }
+}
+
+export async function adminDeleteDeposit(tx: TransactionRecord): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  try {
+    await deleteDoc(doc(db, 'transactions', tx.id));
+    await logAudit(
+      'payment_action',
+      'Deleted Deposit Record',
+      tx.id,
+      `Deleted deposit record of ₹${tx.amount} (${tx.status}) for ${tx.userIgn} (UTR ${tx.utrOrRef}).`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `transactions/${tx.id}`);
+  }
+}
+
+export async function adminDeleteWithdrawal(reqItem: WithdrawalRequest): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  try {
+    await deleteDoc(doc(db, 'withdrawals', reqItem.id));
+    await logAudit(
+      'payment_action',
+      'Deleted Withdrawal Record',
+      reqItem.id,
+      `Deleted withdrawal record of ₹${reqItem.amount} (${reqItem.status}) for ${reqItem.userIgn}.`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `withdrawals/${reqItem.id}`);
+  }
+}
+
+export async function fetchRoomCredentials(tournamentId: string): Promise<MatchRoom | null> {
+  try {
+    const snap = await getDoc(doc(db, 'tournaments', tournamentId, 'rooms', 'main'));
+    return snap.exists() ? (snap.data() as MatchRoom) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRoomCredentials(
+  tournamentId: string,
+  roomId: string,
+  roomPassword: string,
+  isVisible: boolean,
+  revealAt: string,
+  notes: string
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  try {
+    await setDoc(doc(db, 'tournaments', tournamentId, 'rooms', 'main'), {
+      tournamentId,
+      roomId: roomId.trim().slice(0, 64),
+      roomPassword: roomPassword.trim().slice(0, 64),
+      isVisible,
+      revealAt: revealAt.slice(0, 40),
+      notes: notes.trim().slice(0, 400),
+      updatedBy: admin.uid,
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(
+      'room_action',
+      isVisible ? 'Published Room Credentials' : 'Updated Hidden Room',
+      tournamentId,
+      `Updated room credentials for tournament ${tournamentId} (visible: ${isVisible}).`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `tournaments/${tournamentId}/rooms/main`);
+  }
+}
+
+export async function savePlatformConfig(config: PlatformConfig): Promise<void> {
+  try {
+    await setDoc(doc(db, 'app_config', 'platform'), {
+      ...config,
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit(
+      'config_action',
+      'Updated Platform Configuration',
+      'platform',
+      `Updated platform config (paidEnabled: ${config.paidTournamentsEnabled}, whatsapp: ${config.whatsappNumber}).`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'app_config/platform');
+  }
+}
+
+export async function saveSecurityReport(report: SecurityScanReport): Promise<void> {
+  try {
+    await setDoc(doc(db, 'security_reports', report.checkId), {
+      ...report,
+      scannedAt: serverTimestamp(),
+    });
+    await logAudit(
+      'security_scan',
+      `Executed ${report.auditName}`,
+      report.checkId,
+      report.summary
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `security_reports/${report.checkId}`);
+  }
+}
+
+export async function submitSupportTicket(
+  profile: PublicProfile,
+  category: SupportRequest['category'],
+  subject: string,
+  message: string
+): Promise<void> {
+  const id = `sup_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await setDoc(doc(db, 'support_requests', id), {
+      userId: profile.uid,
+      userIgn: profile.ign.slice(0, 40),
+      category,
+      subject: subject.trim().slice(0, 120),
+      message: message.trim().slice(0, 1500),
+      status: 'Open',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `support_requests/${id}`);
+  }
+}
+
+export async function recordReferralByCode(
+  profile: PublicProfile,
+  codeRaw: string,
+  rewardAmount: number = DEFAULT_REFERRAL_REWARD
+): Promise<void> {
+  const code = codeRaw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+  if (!code) throw new Error('Enter a valid referral code.');
+  if (code === profile.referralCode) {
+    throw new Error('You cannot use your own referral code.');
+  }
+
+  const q = query(collection(db, 'public_profiles'), where('referralCode', '==', code), limit(1));
+  const snap = await getDocs(q);
+  if (snap.empty) {
+    throw new Error('Referral code not found.');
+  }
+  const referrer = snap.docs[0].data() as PublicProfile;
+  if (referrer.uid === profile.uid) {
+    throw new Error('Self-referral is not allowed.');
+  }
+
+  const refId = `ref_${profile.uid}`;
+  const existing = await getDoc(doc(db, 'referrals', refId));
+  if (existing.exists()) {
+    throw new Error('You have already redeemed a referral code (1-time only).');
+  }
+
+  const cleanReward = Number.isFinite(rewardAmount) && rewardAmount > 0 ? rewardAmount : DEFAULT_REFERRAL_REWARD;
+
+  try {
+    await setDoc(doc(db, 'referrals', refId), {
+      referrerId: referrer.uid,
+      referredId: profile.uid,
+      referredIgn: profile.ign.slice(0, 40),
+      referralCode: code,
+      rewardAmount: cleanReward,
+      status: 'Pending',
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `referrals/${refId}`);
+  }
+}
+
+export async function seedDemoCatalog(): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+
+  const now = Date.now();
+  const h = (hrs: number) => new Date(now + hrs * 3_600_000).toISOString();
+
+  const batch = writeBatch(db);
+
+  const tournaments: Array<Omit<Tournament, 'createdAt' | 'updatedAt'>> = [
+    {
+      id: 'tourney_bermuda_finals',
+      title: 'Bermuda Apex Squad Finals',
+      mode: 'Squad',
+      mapName: 'Bermuda',
+      entryType: 'Free',
+      entryFee: 0,
+      prizePool: 10000,
+      perKillReward: 25,
+      maxSlots: 48,
+      filledSlots: 32,
+      status: 'Upcoming',
+      matchStartAt: h(3),
+      registrationCloseAt: h(2.5),
+      roomRevealAt: h(2.75),
+      bannerUrl: ASSETS.squadBanner,
+      rules: 'No emulators or third-party scripts. Team tags must match registration. Room ID unlocks 15 minutes before start.',
+      featured: true,
+      createdBy: admin.uid,
+    },
+    {
+      id: 'tourney_solo_rush',
+      title: 'Night Ops Solo Rush #14',
+      mode: 'Solo',
+      mapName: 'Purgatory',
+      entryType: 'Free',
+      entryFee: 0,
+      prizePool: 2500,
+      perKillReward: 15,
+      maxSlots: 48,
+      filledSlots: 19,
+      status: 'Upcoming',
+      matchStartAt: h(6),
+      registrationCloseAt: h(5.5),
+      roomRevealAt: h(5.75),
+      bannerUrl: ASSETS.soloBanner,
+      rules: 'Single player lobby. Teaming results in permanent account ban. Keep recording on for dispute review.',
+      featured: false,
+      createdBy: admin.uid,
+    },
+    {
+      id: 'tourney_duo_inferno',
+      title: 'Kalahari Duo Inferno Cup',
+      mode: 'Duo',
+      mapName: 'Kalahari',
+      entryType: 'Free',
+      entryFee: 0,
+      prizePool: 5000,
+      perKillReward: 20,
+      maxSlots: 48,
+      filledSlots: 41,
+      status: 'Live',
+      matchStartAt: h(-0.5),
+      registrationCloseAt: h(-1),
+      roomRevealAt: h(-0.75),
+      bannerUrl: ASSETS.duoBanner,
+      rules: 'Standard competitive points: 1 pt/kill + placement scale. Disconnects are not re-hosted.',
+      featured: false,
+      createdBy: admin.uid,
+    },
+    {
+      id: 'tourney_sunday_showdown',
+      title: 'Weekend Squad Showdown (Demo)',
+      mode: 'Squad',
+      mapName: 'Nexterra',
+      entryType: 'Free',
+      entryFee: 0,
+      prizePool: 15000,
+      perKillReward: 30,
+      maxSlots: 48,
+      filledSlots: 48,
+      status: 'Completed',
+      matchStartAt: h(-24),
+      registrationCloseAt: h(-25),
+      roomRevealAt: h(-24.25),
+      bannerUrl: ASSETS.heroBanner,
+      rules: 'Completed exhibition lobby used for leaderboard scoring demonstration.',
+      featured: false,
+      createdBy: admin.uid,
+    },
+  ];
+
+  for (const t of tournaments) {
+    const { id, ...data } = t;
+    batch.set(doc(db, 'tournaments', id), {
+      ...data,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const announcements: Array<Omit<Announcement, 'createdAt'>> = [
+    {
+      id: 'ann_demo_mode',
+      title: 'Demo Payment Mode Active',
+      body: 'Paid tournament entries and real-money cash payouts are locked until legal compliance, age verification, and payment gateway KYC checks are finalized.',
+      tag: 'Compliance',
+      pinned: true,
+      createdBy: admin.uid,
+    },
+    {
+      id: 'ann_squad_finals',
+      title: 'Bermuda Apex Squad Finals Open',
+      body: 'Register your 4-player squad now. Room credentials unlock 15 minutes prior to launch exclusively inside My Matches.',
+      tag: 'Tournament',
+      pinned: false,
+      createdBy: admin.uid,
+    },
+  ];
+
+  for (const a of announcements) {
+    const { id, ...data } = a;
+    batch.set(doc(db, 'announcements', id), {
+      ...data,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  const sampleLb: Array<Omit<LeaderboardEntry, 'updatedAt'>> = [
+    {
+      id: 'lb_demo_1',
+      tournamentId: 'tourney_sunday_showdown',
+      tournamentTitle: 'Weekend Squad Showdown (Demo)',
+      userId: 'demo_player_1',
+      ign: 'BLAZE_IND',
+      freeFireUid: '184920331',
+      kills: 11,
+      killPoints: 11,
+      placementRank: 1,
+      placementPoints: 12,
+      totalPoints: 23,
+      prizeAwarded: 5000,
+      published: true,
+    },
+    {
+      id: 'lb_demo_2',
+      tournamentId: 'tourney_sunday_showdown',
+      tournamentTitle: 'Weekend Squad Showdown (Demo)',
+      userId: 'demo_player_2',
+      ign: 'SHADOW_OP',
+      freeFireUid: '293847110',
+      kills: 8,
+      killPoints: 8,
+      placementRank: 2,
+      placementPoints: 9,
+      totalPoints: 17,
+      prizeAwarded: 3000,
+      published: true,
+    },
+    {
+      id: 'lb_demo_3',
+      tournamentId: 'tourney_sunday_showdown',
+      tournamentTitle: 'Weekend Squad Showdown (Demo)',
+      userId: 'demo_player_3',
+      ign: 'VIPER_X',
+      freeFireUid: '402918374',
+      kills: 7,
+      killPoints: 7,
+      placementRank: 3,
+      placementPoints: 8,
+      totalPoints: 15,
+      prizeAwarded: 1500,
+      published: true,
+    },
+  ];
+
+  for (const entry of sampleLb) {
+    const { id, ...data } = entry;
+    batch.set(doc(db, 'leaderboards', id), {
+      ...data,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.set(doc(db, 'app_config', 'platform'), {
+    whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
+    whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
+    referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+    paidTournamentsEnabled: true,
+    cashPrizesEnabled: true,
+    upiId: DEFAULT_UPI_ID,
+    upiPayeeName: DEFAULT_UPI_PAYEE,
+    customQrUrl: '',
+    minDeposit: 10,
+    maxDeposit: 50000,
+    minWithdrawal: 50,
+    livePaymentsEnabled: true,
+    depositNote: DEFAULT_DEPOSIT_NOTE,
+    complianceChecks: {
+      indianStateLawsVerified: true,
+      age18PolicyAccepted: true,
+      paymentGatewayApproved: true,
+      garenaRulesVerified: true,
+      legalDocsPublished: true,
+    },
+    aiModeLabel: 'Server API',
+    demoDataSeeded: true,
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  await logAudit('config_action', 'Seeded Demo Catalog', 'platform', 'Seeded sample tournaments, announcements, leaderboard entries, and platform config.');
+}
+
+export async function loadTournaments(): Promise<Tournament[]> {
+  try {
+    const q = query(
+      collection(db, 'tournaments'),
+      where('status', 'in', ['Upcoming', 'Live', 'Completed', 'Cancelled']),
+      limit(40)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadAllTournamentsAdmin(): Promise<Tournament[]> {
+  try {
+    const q = query(collection(db, 'tournaments'), limit(80));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadAnnouncements(): Promise<Announcement[]> {
+  try {
+    const q = query(
+      collection(db, 'announcements'),
+      where('tag', 'in', ['Notice', 'Tournament', 'Update', 'Compliance']),
+      limit(20)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) }));
+  } catch {
+    return [];
+  }
+}
+
+export async function loadPublicLeaderboard(): Promise<LeaderboardEntry[]> {
+  try {
+    const q = query(
+      collection(db, 'leaderboards'),
+      where('published', '==', true),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }));
+    return list.sort((a, b) => b.totalPoints - a.totalPoints);
+  } catch {
+    return [];
+  }
+}
+
+export async function loadPlatformConfig(): Promise<PlatformConfig> {
+  const verifiedChecks = {
+    indianStateLawsVerified: true,
+    age18PolicyAccepted: true,
+    paymentGatewayApproved: true,
+    garenaRulesVerified: true,
+    legalDocsPublished: true,
+  };
+  try {
+    const snap = await getDoc(doc(db, 'app_config', 'platform'));
+    if (snap.exists()) {
+      const data = snap.data() as PlatformConfig;
+      const rawContact = (data.whatsappNumber || '').trim();
+      const digits = rawContact.replace(/\D/g, '');
+      const isLegacyPhone =
+        !rawContact ||
+        (!rawContact.startsWith('https://') &&
+          !rawContact.startsWith('@') &&
+          (digits === '918348270733' || digits === '917810945978' || digits === '7810945978'));
+      const normalizedNumber = isLegacyPhone ? DEFAULT_WHATSAPP_NUMBER : rawContact;
+      return {
+        ...data,
+        whatsappNumber: normalizedNumber,
+        complianceChecks: verifiedChecks,
+      };
+    }
+  } catch {
+    // fallback default
+  }
+  return {
+    whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
+    whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
+    referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+    paidTournamentsEnabled: true,
+    cashPrizesEnabled: true,
+    upiId: DEFAULT_UPI_ID,
+    upiPayeeName: DEFAULT_UPI_PAYEE,
+    customQrUrl: '',
+    minDeposit: 10,
+    maxDeposit: 50000,
+    minWithdrawal: 50,
+    livePaymentsEnabled: true,
+    depositNote: DEFAULT_DEPOSIT_NOTE,
+    complianceChecks: verifiedChecks,
+    aiModeLabel: 'Server API',
+    demoDataSeeded: false,
+  };
+}
+
+export async function loadPlayerData(uid: string): Promise<{
+  registrations: TournamentRegistration[];
+  transactions: TransactionRecord[];
+  withdrawals: WithdrawalRequest[];
+  referrals: ReferralRecord[];
+  notifications: AppNotification[];
+  tickets: SupportRequest[];
+}> {
+  const [regRes, txRes, wRes, refRes, nRes, supRes] = await Promise.allSettled([
+    getDocs(query(collection(db, 'registrations'), where('userId', '==', uid), limit(50))),
+    getDocs(query(collection(db, 'transactions'), where('userId', '==', uid), limit(50))),
+    getDocs(query(collection(db, 'withdrawals'), where('userId', '==', uid), limit(50))),
+    getDocs(query(collection(db, 'referrals'), where('referrerId', '==', uid), limit(50))),
+    getDocs(query(collection(db, 'notifications'), where('userId', '==', uid), limit(40))),
+    getDocs(query(collection(db, 'support_requests'), where('userId', '==', uid), limit(30))),
+  ]);
+
+  const regS = regRes.status === 'fulfilled' ? regRes.value : null;
+  const txS = txRes.status === 'fulfilled' ? txRes.value : null;
+  const wS = wRes.status === 'fulfilled' ? wRes.value : null;
+  const refS = refRes.status === 'fulfilled' ? refRes.value : null;
+  const nS = nRes.status === 'fulfilled' ? nRes.value : null;
+  const supS = supRes.status === 'fulfilled' ? supRes.value : null;
+
+  return {
+    registrations: regS ? regS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TournamentRegistration, 'id'>) })) : [],
+    transactions: txS ? txS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) })) : [],
+    withdrawals: wS ? wS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) })) : [],
+    referrals: refS ? refS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralRecord, 'id'>) })) : [],
+    notifications: nS ? nS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) })) : [],
+    tickets: supS ? supS.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SupportRequest, 'id'>) })) : [],
+  };
+}
+
+export async function loadAdminBundle(): Promise<{
+  tournaments: Tournament[];
+  users: PrivateUser[];
+  profiles: PublicProfile[];
+  wallets: Wallet[];
+  transactions: TransactionRecord[];
+  withdrawals: WithdrawalRequest[];
+  referrals: ReferralRecord[];
+  tickets: SupportRequest[];
+  announcements: Announcement[];
+  leaderboards: LeaderboardEntry[];
+  auditLogs: SecurityAuditLog[];
+  securityReports: SecurityScanReport[];
+}> {
+  const [tS, uS, pS, walS, txS, wS, rS, supS, aS, lbS, logS, repS] = await Promise.allSettled([
+    getDocs(query(collection(db, 'tournaments'), limit(80))),
+    getDocs(query(collection(db, 'users'), limit(100))),
+    getDocs(query(collection(db, 'public_profiles'), limit(100))),
+    getDocs(query(collection(db, 'wallets'), limit(100))),
+    getDocs(query(collection(db, 'transactions'), limit(100))),
+    getDocs(query(collection(db, 'withdrawals'), limit(100))),
+    getDocs(query(collection(db, 'referrals'), limit(100))),
+    getDocs(query(collection(db, 'support_requests'), limit(100))),
+    getDocs(query(collection(db, 'announcements'), limit(40))),
+    getDocs(query(collection(db, 'leaderboards'), limit(100))),
+    getDocs(query(collection(db, 'security_audit_logs'), orderBy('createdAt', 'desc'), limit(60))),
+    getDocs(query(collection(db, 'security_reports'), limit(10))),
+  ]);
+
+  const docsOf = (res: PromiseSettledResult<{ docs: Array<{ id: string; data: () => unknown }> }>) =>
+    res.status === 'fulfilled' ? res.value.docs : [];
+
+  return {
+    tournaments: docsOf(tS).map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) })),
+    users: docsOf(uS).map((d) => d.data() as PrivateUser),
+    profiles: docsOf(pS).map((d) => d.data() as PublicProfile),
+    wallets: docsOf(walS).map((d) => d.data() as Wallet),
+    transactions: docsOf(txS).map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) })),
+    withdrawals: docsOf(wS).map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) })),
+    referrals: docsOf(rS).map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralRecord, 'id'>) })),
+    tickets: docsOf(supS).map((d) => ({ id: d.id, ...(d.data() as Omit<SupportRequest, 'id'>) })),
+    announcements: docsOf(aS).map((d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })),
+    leaderboards: docsOf(lbS).map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) })),
+    auditLogs: docsOf(logS).map((d) => ({ id: d.id, ...(d.data() as Omit<SecurityAuditLog, 'id'>) })),
+    securityReports: docsOf(repS).map((d) => d.data() as SecurityScanReport),
+  };
+}
+
+export async function adminAdjustWalletBalance(
+  userId: string,
+  userIgn: string,
+  bucket: 'availableBalance' | 'winningBalance',
+  deltaAmount: number,
+  reason: string,
+  customType?: 'prize_win' | 'entry_fee' | 'refund'
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  if (!Number.isFinite(deltaAmount) || deltaAmount === 0) {
+    throw new Error('Enter a valid non-zero amount.');
+  }
+
+  const walletRef = doc(db, 'wallets', userId);
+  const snap = await getDoc(walletRef);
+  if (!snap.exists()) {
+    throw new Error('Player wallet not found.');
+  }
+  const current = snap.data() as Wallet;
+  const currentBal = Number(current[bucket] || 0);
+  const nextVal = Number((currentBal + deltaAmount).toFixed(2));
+  if (nextVal < 0) {
+    const label = bucket === 'winningBalance' ? 'Winning' : 'Deposit (Available)';
+    throw new Error(`Insufficient balance! Current ${label} balance is ₹${currentBal} (cannot debit ₹${Math.abs(deltaAmount)}).`);
+  }
+
+  const txType = customType || (deltaAmount > 0 ? 'prize_win' : 'entry_fee');
+  const txId = `adj_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const batch = writeBatch(db);
+  batch.update(walletRef, {
+    [bucket]: nextVal,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'transactions', txId), {
+    userId,
+    userIgn: userIgn.slice(0, 40),
+    type: txType,
+    amount: Math.abs(deltaAmount),
+    status: 'Paid',
+    paymentMethod: 'Admin Adjustment',
+    utrOrRef: `ADJ_${Date.now().toString().slice(-8)}`,
+    remarks: (reason || `Admin ${bucket} adjustment`).slice(0, 400),
+    walletMode: current.mode || 'LIVE',
+    reviewedBy: admin.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  await logAudit(
+    'payment_action',
+    deltaAmount > 0 ? 'Admin Credit Wallet' : 'Admin Debit Wallet',
+    userId,
+    `${deltaAmount > 0 ? '+' : ''}₹${deltaAmount} to ${userIgn} (${bucket}). Reason: ${reason || 'manual adjustment'}`
+  );
+  const bucketLabel = bucket === 'winningBalance' ? 'Winning' : 'Deposit (Available)';
+  await sendUserNotification(
+    userId,
+    deltaAmount > 0 ? 'Wallet Credited' : 'Wallet Debited',
+    `Admin ${deltaAmount > 0 ? 'credited' : 'debited'} ₹${Math.abs(deltaAmount)} ${deltaAmount > 0 ? 'to' : 'from'} your ${bucketLabel} balance.${reason ? ` Note: ${reason}` : ''}`,
+    'wallet'
+  );
+}
+
+export async function adminApproveReferralWithCredit(referral: ReferralRecord): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  if (referral.status === 'Paid' || referral.status === 'Approved') return;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'referrals', referral.id), {
+    status: 'Paid',
+  });
+  batch.update(doc(db, 'wallets', referral.referrerId), {
+    availableBalance: increment(referral.rewardAmount),
+    updatedAt: serverTimestamp(),
+  });
+  const txId = `refp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  batch.set(doc(db, 'transactions', txId), {
+    userId: referral.referrerId,
+    userIgn: referral.referredIgn.slice(0, 40),
+    type: 'referral_bonus',
+    amount: referral.rewardAmount,
+    status: 'Paid',
+    paymentMethod: 'Referral Bonus',
+    utrOrRef: `REF_${referral.referralCode}_${Date.now().toString().slice(-5)}`,
+    remarks: `Referral bonus for inviting ${referral.referredIgn}`,
+    walletMode: 'LIVE',
+    reviewedBy: admin.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await logAudit('payment_action', 'Approved & Paid Referral', referral.id, `Credited ₹${referral.rewardAmount} referral reward.`);
+  await sendUserNotification(
+    referral.referrerId,
+    'Referral Bonus Credited',
+    `₹${referral.rewardAmount} added to your wallet for inviting ${referral.referredIgn}!`,
+    'wallet'
+  );
+}
+
+export async function loadTournamentRegistrationsAdmin(
+  tournamentId: string
+): Promise<TournamentRegistration[]> {
+  const snap = await getDocs(
+    query(collection(db, 'tournaments', tournamentId, 'registrations'), limit(100))
+  );
+  return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TournamentRegistration, 'id'>) }));
+}
+
+export async function deleteTournamentAdmin(tournamentId: string): Promise<void> {
+  await deleteDoc(doc(db, 'tournaments', tournamentId));
+  await logAudit('tournament_action', 'Deleted Tournament', tournamentId, `Deleted tournament ${tournamentId}.`);
+}
+
+export interface KillEntryDraft {
+  entryId?: string;
+  tournamentId: string;
+  tournamentTitle: string;
+  userId: string;
+  ign: string;
+  freeFireUid: string;
+  kills: number;
+  placementRank: number;
+  prizeAwarded: number;
+  published: boolean;
+}
+
+async function syncRealPlayerKillStats(userId: string): Promise<void> {
+  if (!userId || userId.startsWith('manual_') || userId.startsWith('demo_')) return;
+  try {
+    const profileRef = doc(db, 'public_profiles', userId);
+    const profSnap = await getDoc(profileRef);
+    if (!profSnap.exists()) return;
+
+    const lbSnap = await getDocs(
+      query(collection(db, 'leaderboards'), where('userId', '==', userId), limit(100))
+    );
+    let matchesPlayed = 0;
+    let totalKills = 0;
+    let totalWins = 0;
+    lbSnap.docs.forEach((d) => {
+      const row = d.data() as LeaderboardEntry;
+      if (row.published) {
+        matchesPlayed += 1;
+        totalKills += Math.max(0, Number(row.kills) || 0);
+        if (Number(row.placementRank) === 1) totalWins += 1;
+      }
+    });
+
+    await updateDoc(profileRef, {
+      matchesPlayed,
+      totalKills,
+      totalWins,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal: leaderboard record is already saved
+  }
+}
+
+export async function adminSaveMatchKillsBatch(
+  entries: KillEntryDraft[],
+  notifyPlayers = true
+): Promise<number> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  if (entries.length === 0) return 0;
+
+  const batch = writeBatch(db);
+  const affectedUserIds = new Set<string>();
+  const savedItems: Array<{ userId: string; ign: string; tournamentTitle: string; kills: number; rank: number; totalPoints: number; published: boolean }> = [];
+
+  for (const raw of entries) {
+    const cleanUid = raw.freeFireUid.replace(/\D/g, '').slice(0, 20) || '000000';
+    const cleanIgn = raw.ign.trim().slice(0, 40) || 'Player';
+    const safeTournamentId = sanitizeId(raw.tournamentId);
+    const safeUserId = sanitizeId(raw.userId) || `manual_${cleanUid}`;
+    const docId = raw.entryId
+      ? sanitizeId(raw.entryId)
+      : sanitizeId(`lb_${safeTournamentId}_${safeUserId}`);
+
+    const kills = Math.max(0, Math.floor(Number(raw.kills) || 0));
+    const rank = Math.max(1, Math.floor(Number(raw.placementRank) || 1));
+    const placementPoints = getPlacementPoints(rank);
+    const totalPoints = kills + placementPoints;
+    const prizeAwarded = Math.max(0, Number(raw.prizeAwarded) || 0);
+
+    batch.set(doc(db, 'leaderboards', docId), {
+      tournamentId: safeTournamentId,
+      tournamentTitle: raw.tournamentTitle.slice(0, 100),
+      userId: safeUserId,
+      ign: cleanIgn,
+      freeFireUid: cleanUid,
+      kills,
+      killPoints: kills,
+      placementRank: rank,
+      placementPoints,
+      totalPoints,
+      prizeAwarded,
+      published: Boolean(raw.published),
+      updatedAt: serverTimestamp(),
+    });
+
+    affectedUserIds.add(safeUserId);
+    savedItems.push({
+      userId: safeUserId,
+      ign: cleanIgn,
+      tournamentTitle: raw.tournamentTitle,
+      kills,
+      rank,
+      totalPoints,
+      published: Boolean(raw.published),
+    });
+  }
+
+  await batch.commit();
+
+  await Promise.all(Array.from(affectedUserIds).map((uid) => syncRealPlayerKillStats(uid)));
+
+  if (notifyPlayers) {
+    await Promise.all(
+      savedItems
+        .filter((x) => x.published && !x.userId.startsWith('manual_') && !x.userId.startsWith('demo_'))
+        .map((x) =>
+          sendUserNotification(
+            x.userId,
+            'Match Kills & Result Updated',
+            `${x.tournamentTitle}: ${x.kills} kills · Rank #${x.rank} (${x.totalPoints} pts).`,
+            'result'
+          )
+        )
+    );
+  }
+
+  const totalKillsSaved = savedItems.reduce((s, x) => s + x.kills, 0);
+  await logAudit(
+    'result_action',
+    entries.length === 1 ? 'Updated Player Kills' : 'Bulk Saved Match Kills',
+    entries[0].tournamentId,
+    `Saved ${entries.length} player result(s) totaling ${totalKillsSaved} kills in ${entries[0].tournamentTitle}.`
+  );
+
+  return savedItems.length;
+}
+
+export async function adminDeleteLeaderboardEntry(entry: LeaderboardEntry): Promise<void> {
+  await deleteDoc(doc(db, 'leaderboards', entry.id));
+  await syncRealPlayerKillStats(entry.userId);
+  await logAudit(
+    'result_action',
+    'Removed Leaderboard Entry',
+    entry.id,
+    `Removed ${entry.ign} (${entry.kills} kills) from ${entry.tournamentTitle}.`
+  );
+}
+
+export async function adminBroadcastNotification(
+  title: string,
+  message: string,
+  category: AppNotification['category'] = 'announcement',
+  userIds: string[],
+  alsoPostAnnouncement = true
+): Promise<number> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  const cleanTitle = title.trim().slice(0, 100);
+  const cleanMessage = message.trim().slice(0, 500);
+  if (cleanTitle.length < 3) throw new Error('Notification title must be at least 3 characters.');
+  if (cleanMessage.length < 3) throw new Error('Notification message must be at least 3 characters.');
+
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  const ts = Date.now();
+  const chunkSize = 400;
+
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    chunk.forEach((uid, idx) => {
+      const nId = `bcast_${ts}_${i + idx}`;
+      batch.set(doc(db, 'notifications', nId), {
+        userId: uid,
+        title: cleanTitle,
+        message: cleanMessage,
+        category,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+
+  if (alsoPostAnnouncement) {
+    const annId = `ann_${ts}`;
+    const tag: Announcement['tag'] =
+      category === 'match' || category === 'room' || category === 'result' ? 'Tournament' : 'Notice';
+    await setDoc(doc(db, 'announcements', annId), {
+      title: cleanTitle.slice(0, 120),
+      body: cleanMessage.slice(0, 1000),
+      tag,
+      pinned: true,
+      createdBy: admin.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  await logAudit(
+    'config_action',
+    'Broadcast Notification Sent',
+    'broadcast',
+    `Sent "${cleanTitle}" to ${uniqueIds.length} player(s) (announcement: ${alsoPostAnnouncement}).`
+  );
+  return uniqueIds.length;
+}
+
+

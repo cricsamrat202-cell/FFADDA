@@ -1,0 +1,6 @@
+{
+  "name": "FF TOURNAMENT",
+  "description": "Mobile-first Free Fire esports tournament management platform with live leaderboards, room access control, wallet & payment approval center, AI assistant, referrals, and Five Checks security auditing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
