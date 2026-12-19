@@ -14,12 +14,21 @@ import {
   Copy,
   Check,
   AlertCircle,
+  Trash2,
+  X,
 } from 'lucide-react';
-import { signOut } from 'firebase/auth';
+import {
+  signOut,
+  deleteUser,
+  EmailAuthProvider,
+  GoogleAuthProvider,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+} from 'firebase/auth';
 import { auth } from '../../firebase';
 import type { PrivateUser, PublicProfile, SubView } from '../../types';
 import { ASSETS, formatDateTime } from '../../lib/constants';
-import { updateProfileInfo } from '../../lib/firestoreService';
+import { deleteMyAccountData, updateProfileInfo } from '../../lib/firestoreService';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
 
@@ -56,6 +65,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [payoutHandle, setPayoutHandle] = useState(privateUser?.payoutHandle || '');
   const [copiedUid, setCopiedUid] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
+  const currentAuthUser = auth.currentUser;
+  const providerIds = currentAuthUser?.providerData.map((p) => p.providerId) || [];
+  const hasPasswordProvider = providerIds.includes('password');
+  const hasGoogleProvider = providerIds.includes('google.com');
+  const lastSignInMs = currentAuthUser?.metadata?.lastSignInTime
+    ? new Date(currentAuthUser.metadata.lastSignInTime).getTime()
+    : 0;
+  const needsFreshLogin = !lastSignInMs || Date.now() - lastSignInMs > 4 * 60 * 1000;
 
   const openEditor = () => {
     const currentIgn = profile?.ign || '';
@@ -112,6 +135,77 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       onNotify(err instanceof Error ? err.message : 'Update failed.', 'error');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const user = auth.currentUser;
+    if (!user || !profile) return;
+    if (isAdmin) {
+      setDeleteError('Admin/Owner accounts cannot be self-deleted from Profile.');
+      return;
+    }
+    if (!deleteConfirmChecked) {
+      setDeleteError('Please tick the confirmation box to continue.');
+      return;
+    }
+
+    setDeleteBusy(true);
+    setDeleteError('');
+    try {
+      // 1) Re-authenticate BEFORE deleting Firestore docs so Auth & DB stay in sync
+      if (needsFreshLogin || deletePassword.length > 0) {
+        if (hasPasswordProvider && user.email) {
+          if (!deletePassword) {
+            setDeleteError('Please enter your account password to confirm deletion.');
+            setDeleteBusy(false);
+            return;
+          }
+          const cred = EmailAuthProvider.credential(user.email, deletePassword);
+          await reauthenticateWithCredential(user, cred);
+        } else if (hasGoogleProvider) {
+          await reauthenticateWithPopup(user, new GoogleAuthProvider());
+        } else if (needsFreshLogin) {
+          setDeleteError('For security, please Sign Out and Sign In again, then tap Delete Account.');
+          setDeleteBusy(false);
+          return;
+        }
+      }
+
+      // 2) Delete Firestore account docs (users, public_profiles, wallets, notifications)
+      //    so the player immediately disappears from the Admin Panel too
+      await deleteMyAccountData(user.uid);
+
+      // 3) Permanently delete Firebase Auth user
+      try {
+        await deleteUser(user);
+      } catch (authErr) {
+        const msg = authErr instanceof Error ? authErr.message : '';
+        if (msg.includes('requires-recent-login')) {
+          await signOut(auth);
+        } else {
+          throw authErr;
+        }
+      }
+
+      setDeleteOpen(false);
+      setDeletePassword('');
+      setDeleteConfirmChecked(false);
+      onNotify('Your account has been permanently deleted.', 'success');
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Failed to delete account.';
+      if (raw.includes('wrong-password') || raw.includes('invalid-credential')) {
+        setDeleteError('Incorrect password. Please try again.');
+      } else if (raw.includes('requires-recent-login')) {
+        setDeleteError('For security, please Sign Out and Sign In again, then tap Delete Account.');
+      } else if (raw.includes('popup-closed-by-user')) {
+        setDeleteError('Google verification popup was closed. Please try again.');
+      } else {
+        setDeleteError(raw.replace('Firebase: ', ''));
+      }
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -432,6 +526,125 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         ))}
       </div>
+
+      {/* Danger Zone: Delete Account */}
+      {!isAdmin && (
+        <div className="bg-[#111115] border border-red-500/30 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <p className="text-sm font-semibold text-red-400 flex items-center gap-2">
+              <Trash2 className="w-4 h-4 shrink-0" />
+              Delete Account
+            </p>
+            <p className="text-xs text-zinc-400">
+              Permanently delete your account, profile, FF ID &amp; wallet. This also removes your account from the Admin Panel.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteError('');
+              setDeletePassword('');
+              setDeleteConfirmChecked(false);
+              setDeleteOpen(true);
+            }}
+            className="h-10 px-4 rounded-xl bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-xs font-bold text-red-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete Account
+          </button>
+        </div>
+      )}
+
+      {/* Delete Account Confirmation Modal */}
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-account-title"
+        >
+          <form
+            onSubmit={handleDeleteAccount}
+            className="w-full max-w-md bg-[#111115] border border-red-500/45 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 id="delete-account-title" className="text-xl font-display font-bold text-red-400 flex items-center gap-2">
+                  <Trash2 className="w-5 h-5" />
+                  Delete Account Forever?
+                </h2>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Apnar <strong>{profile.ign}</strong> account, FF ID, wallet balance ebong profile sob permanently delete hoye jabe. Admin Panel thekeo sore jabe. Eta ar firano jabe na.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteOpen(false)}
+                aria-label="Close delete account modal"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {hasPasswordProvider && needsFreshLogin && (
+              <label className="block space-y-1">
+                <span className="text-xs text-zinc-300 font-medium">Enter your password to confirm *</span>
+                <input
+                  type="password"
+                  required
+                  value={deletePassword}
+                  onChange={(e) => setDeletePassword(e.target.value)}
+                  placeholder="Your account password"
+                  className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-red-500 focus:outline-none text-sm text-zinc-100"
+                />
+              </label>
+            )}
+
+            {hasGoogleProvider && needsFreshLogin && (
+              <div className="rounded-xl bg-zinc-900 border border-zinc-800 px-3.5 py-2.5 text-[11px] text-zinc-300">
+                Tap confirm below — Google will ask you to verify your account once before permanent deletion.
+              </div>
+            )}
+
+            <label className="flex items-start gap-2.5 text-xs text-zinc-200 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={deleteConfirmChecked}
+                onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
+                className="accent-red-500 w-4 h-4 mt-0.5 shrink-0"
+              />
+              <span>I understand my account and wallet balance will be permanently deleted and removed from FF ADDA.</span>
+            </label>
+
+            {deleteError && (
+              <div className="rounded-xl bg-red-500/10 border border-red-500/35 px-3 py-2 text-xs text-red-300">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => setDeleteOpen(false)}
+                className="h-10 px-4 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={deleteBusy || !deleteConfirmChecked}
+                className="h-10 px-4 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {deleteBusy ? 'Deleting...' : 'Delete Forever'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

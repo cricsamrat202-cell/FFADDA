@@ -370,7 +370,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['ign', 'freeFireUid', 'avatarUrl', 'updatedAt'])
           && incoming().updatedAt == request.time
         ));
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isValidId(userId) && (isAdmin() || (isOwner(userId) && !isBootstrappedAdmin()));
     }
 
     // Private PII user records
@@ -399,7 +399,7 @@ service cloud.firestore {
           && incoming().accountStatus == existing().accountStatus
           && incoming().updatedAt == request.time
         ));
-      allow delete: if isAdmin() && isValidId(userId);
+      allow delete: if isValidId(userId) && (isAdmin() || (isOwner(userId) && !isBootstrappedAdmin()));
     }
 
     // Admin role marker docs
@@ -514,7 +514,13 @@ service cloud.firestore {
         && (isAdmin() || (
           isOwner(userId)
           && incoming().userId == request.auth.uid
-          && (incoming().availableBalance == 0 || incoming().availableBalance == getEffectiveSignupBonus())
+          && (
+            incoming().availableBalance == 0
+            || (
+              incoming().availableBalance == getEffectiveSignupBonus()
+              && !exists(/databases/$(database)/documents/transactions/('signup_bonus_' + request.auth.uid))
+            )
+          )
           && incoming().winningBalance == 0
           && incoming().reservedBalance == 0
           && incoming().mode in ['DEMO', 'LIVE']
@@ -548,7 +554,7 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
           )
         );
-      allow delete: if false;
+      allow delete: if isValidId(userId) && (isAdmin() || (isOwner(userId) && !isBootstrappedAdmin()));
     }
 
     // Transactions ledger

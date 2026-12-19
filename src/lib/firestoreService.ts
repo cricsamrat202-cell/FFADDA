@@ -207,8 +207,12 @@ export async function ensureUserDocuments(user: {
   let signupBonusAwarded = false;
   let signupBonusAmount = 0;
   if (!walletSnap.exists()) {
-    const liveConfig = await loadPlatformConfig(true);
-    const bonusAmount = getEffectiveSignupBonus(liveConfig);
+    const [liveConfig, priorBonusSnap] = await Promise.all([
+      loadPlatformConfig(true),
+      getDoc(doc(db, 'transactions', `signup_bonus_${uid}`)).catch(() => null),
+    ]);
+    const bonusAlreadyClaimed = Boolean(priorBonusSnap && priorBonusSnap.exists());
+    const bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
     wallet = {
       userId: uid,
       availableBalance: bonusAmount,
@@ -1612,4 +1616,29 @@ export async function adminBroadcastNotification(
   return uniqueIds.length;
 }
 
+export async function deleteMyAccountData(uid: string): Promise<void> {
+  // Best-effort cleanup of the user's notifications
+  try {
+    const notifSnap = await getDocs(
+      query(collection(db, 'notifications'), where('userId', '==', uid), limit(100))
+    );
+    if (!notifSnap.empty) {
+      const batch = writeBatch(db);
+      notifSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit();
+    }
+  } catch {
+    // non-fatal cleanup
+  }
 
+  // Delete core player docs so the account immediately disappears from Admin Panel & player listings
+  try {
+    await Promise.all([
+      deleteDoc(doc(db, 'wallets', uid)),
+      deleteDoc(doc(db, 'public_profiles', uid)),
+      deleteDoc(doc(db, 'users', uid)),
+    ]);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}`);
+  }
+}
