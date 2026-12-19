@@ -242,7 +242,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : mode === 'signup'
                   ? signupBonusAmount > 0
                     ? `New users get ₹${signupBonusAmount} automatic bonus directly in Deposit wallet!`
-                    : 'Create your player account with Google or Email Verification.'
+                    : 'Create your player account with Email Verification.'
                   : 'Sign in with Google or verified Email.'}
             </p>
           </div>
@@ -422,27 +422,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             )}
 
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogle}
-              className="w-full h-11 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              <ShieldCheck className="w-4 h-4 text-orange-600" />
-              {mode === 'signup'
-                ? signupBonusAmount > 0
-                  ? `Sign Up with Google (+₹${signupBonusAmount} Bonus)`
-                  : 'Sign Up with Google'
-                : 'Continue with Google'}
-            </button>
+            {mode === 'signin' && (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleGoogle}
+                  className="w-full h-11 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 text-orange-600" />
+                  Continue with Google
+                </button>
 
-            <div className="relative flex items-center py-0.5">
-              <div className="flex-1 border-t border-zinc-800" />
-              <span className="px-3 text-[11px] text-zinc-500 whitespace-nowrap">
-                {mode === 'signup' ? 'or verify with email' : 'or sign in with email'}
-              </span>
-              <div className="flex-1 border-t border-zinc-800" />
-            </div>
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-1 border-t border-zinc-800" />
+                  <span className="px-3 text-[11px] text-zinc-500 whitespace-nowrap">
+                    or sign in with email
+                  </span>
+                  <div className="flex-1 border-t border-zinc-800" />
+                </div>
+              </>
+            )}
 
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               <label className="block space-y-1">
