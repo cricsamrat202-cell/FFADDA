@@ -30,6 +30,7 @@ interface AuthModalProps {
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
   signupBonusAmount?: number;
   initialMode?: 'signin' | 'signup';
+  onAuthSuccess?: () => void;
 }
 
 type AuthMode = 'signin' | 'signup' | 'reset' | 'verify-email';
@@ -40,6 +41,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onNotify,
   signupBonusAmount = SIGNUP_BONUS_AMOUNT,
   initialMode = 'signin',
+  onAuthSuccess,
 }) => {
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
@@ -95,11 +97,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       savePendingFfInfo();
       await signInWithPopup(auth, googleProvider);
+      onAuthSuccess?.();
       onNotify('Signed in successfully. Check Profile to confirm your exact FF ID & Name.', 'success');
       onClose();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setErrorMsg(msg.replace('Firebase: ', ''));
+      const raw = err instanceof Error ? err.message : 'Google sign-in failed.';
+      if (raw.includes('popup-blocked')) {
+        setErrorMsg('Popup was blocked by your browser. Please allow popups or sign in with Email & Password below.');
+      } else if (raw.includes('popup-closed-by-user')) {
+        setErrorMsg('Google sign-in was cancelled. Tap again or use Email & Password below.');
+      } else if (raw.includes('unauthorized-domain')) {
+        setErrorMsg('This domain is not authorized in Firebase Console yet. Contact Admin or add it under Authorized domains.');
+      } else if (raw.includes('network-request-failed')) {
+        setErrorMsg('Network error. Check your internet connection and try again.');
+      } else {
+        setErrorMsg(raw.replace('Firebase: ', ''));
+      }
     } finally {
       setBusy(false);
     }
@@ -181,6 +194,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         savePendingFfInfo();
         const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await updateProfile(cred.user, { displayName: cleanIgn });
+        onAuthSuccess?.();
         try {
           await sendEmailVerification(cred.user, { url: window.location.origin });
           setResendCooldown(60);
@@ -194,6 +208,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setMode('verify-email');
       } else {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        onAuthSuccess?.();
         if (!cred.user.emailVerified) {
           onNotify('Signed in! Please verify your email address from your inbox.', 'info');
           setMode('verify-email');
@@ -206,7 +221,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       const raw = err instanceof Error ? err.message : 'Authentication failed.';
       if (raw.includes('operation-not-allowed')) {
         setErrorMsg(
-          'Email/Password login is currently turned off. Please tap "Sign Up with Google" above for instant signup!'
+          'Email/Password login is currently turned off. Please try again later or sign in from the Sign In tab.'
         );
       } else if (raw.includes('email-already-in-use')) {
         setErrorMsg('This email is already registered. Switch to Sign In above.');

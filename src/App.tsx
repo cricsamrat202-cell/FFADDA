@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, sendEmailVerification, type User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift, Mail } from 'lucide-react';
 import { auth, db } from './firebase';
@@ -142,6 +142,8 @@ function AppContent() {
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
+  const [accountLoading, setAccountLoading] = useState(false);
+  const [accountError, setAccountError] = useState('');
   const [profile, setProfile] = useState<PublicProfile | null>(null);
   const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
@@ -198,6 +200,8 @@ function AppContent() {
 
   const refreshPlayer = useCallback(async (user: User | null) => {
     if (!user) {
+      setAccountLoading(false);
+      setAccountError('');
       setProfile(null);
       setPrivateUser(null);
       setWallet(null);
@@ -215,6 +219,8 @@ function AppContent() {
       setIsAdmin(true);
       setAdminCheckDone(true);
     }
+    setAccountLoading(true);
+    setAccountError('');
     try {
       const ensured = await ensureUserDocuments({
         uid: user.uid,
@@ -223,11 +229,13 @@ function AppContent() {
         displayName: user.displayName,
         phoneNumber: user.phoneNumber,
       });
+      if (auth.currentUser?.uid !== user.uid) return;
       setProfile(ensured.publicProfile);
       setPrivateUser(ensured.privateUser);
       setWallet(ensured.wallet);
       setIsAdmin(ensured.isAdmin || verifiedOwner);
       setAdminCheckDone(true);
+      setAccountError('');
       if (ensured.signupBonusAwarded && (ensured.signupBonusAmount ?? 0) > 0) {
         notify(
           `Welcome! ₹${ensured.signupBonusAmount} automatic signup bonus added directly to your Deposit wallet!`,
@@ -236,6 +244,7 @@ function AppContent() {
       }
 
       const pData = await loadPlayerData(user.uid);
+      if (auth.currentUser?.uid !== user.uid) return;
       setRegistrations(pData.registrations);
       setTransactions(pData.transactions);
       setWithdrawals(pData.withdrawals);
@@ -243,13 +252,23 @@ function AppContent() {
       setNotifications(pData.notifications);
       setTickets(pData.tickets);
     } catch (err) {
+      if (auth.currentUser?.uid !== user.uid) return;
       if (verifiedOwner) {
         setIsAdmin(true);
       }
       setAdminCheckDone(true);
-      const msg = err instanceof Error ? err.message : '';
-      if (msg && !/offline|unavailable|network|fetch/i.test(msg)) {
-        notify('Could not sync account data right now. Please try again shortly.', 'error');
+      const raw = err instanceof Error ? err.message : '';
+      let parsedMsg = 'Could not sync account data. Check internet and tap Retry Sync.';
+      if (raw.includes('permission-denied')) {
+        parsedMsg = 'Account sync blocked by security rules. Please Sign Out and Sign In again.';
+      } else if (/offline|unavailable|network|fetch/i.test(raw)) {
+        parsedMsg = 'Network connection unstable. Check internet and tap Retry Sync.';
+      }
+      setAccountError(parsedMsg);
+      notify(parsedMsg, 'error');
+    } finally {
+      if (!auth.currentUser || auth.currentUser.uid === user.uid) {
+        setAccountLoading(false);
       }
     }
   }, [notify]);
@@ -396,7 +415,16 @@ function AppContent() {
       return (
         <div className="min-h-screen bg-[#09090B] text-zinc-100 flex items-center justify-center p-6">
           <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
-          <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} onNotify={notify} />
+          <AuthModal
+            open={authOpen}
+            onClose={() => setAuthOpen(false)}
+            onNotify={notify}
+            signupBonusAmount={effectiveSignupBonus}
+            initialMode="signin"
+            onAuthSuccess={() => {
+              if (auth.currentUser) void refreshPlayer(auth.currentUser);
+            }}
+          />
           <div className="bg-[#111115] border border-orange-500/40 rounded-2xl p-8 text-center space-y-4 max-w-md w-full">
             <ShieldCheck className="w-10 h-10 text-[#A3FF12] mx-auto" />
             <div className="space-y-1">
@@ -750,8 +778,11 @@ function AppContent() {
               transactions={transactions}
               withdrawals={withdrawals}
               signupBonusAmount={effectiveSignupBonus}
-              onRequireAuth={() => setAuthOpen(true)}
+              accountLoading={accountLoading}
+              accountError={accountError}
+              onRequireAuth={() => openAuth('signin')}
               onRefresh={() => refreshPlayer(fbUser)}
+              onSignOut={() => void signOut(auth)}
               onNotify={notify}
             />
           )}
@@ -762,7 +793,9 @@ function AppContent() {
               privateUser={privateUser}
               isAdmin={isAdmin}
               unreadNotifications={unreadNotifications}
-              onRequireAuth={() => setAuthOpen(true)}
+              accountLoading={accountLoading}
+              accountError={accountError}
+              onRequireAuth={() => openAuth('signin')}
               onOpenSubView={openSubView}
               onRefresh={() => refreshPlayer(fbUser)}
               onNotify={notify}
@@ -843,6 +876,9 @@ function AppContent() {
         onNotify={notify}
         signupBonusAmount={effectiveSignupBonus}
         initialMode={authInitialMode}
+        onAuthSuccess={() => {
+          if (auth.currentUser) void refreshPlayer(auth.currentUser);
+        }}
       />
       <TournamentDetailModal
         tournament={selectedTournament}

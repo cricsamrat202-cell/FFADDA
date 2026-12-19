@@ -42,6 +42,9 @@ interface WalletViewProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
   signupBonusAmount?: number;
+  accountLoading?: boolean;
+  accountError?: string;
+  onSignOut?: () => void;
 }
 
 const QUICK_AMOUNTS = [50, 100, 200, 500, 1000, 2000];
@@ -57,6 +60,9 @@ export const WalletView: React.FC<WalletViewProps> = ({
   onRefresh,
   onNotify,
   signupBonusAmount = 0,
+  accountLoading = false,
+  accountError = '',
+  onSignOut,
 }) => {
   const isLive = config.livePaymentsEnabled ?? true;
   const upiId = (config.upiId || DEFAULT_UPI_ID).trim();
@@ -121,7 +127,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
   const activeQrSrc = config.customQrUrl || qrDataUrl;
 
-  if (!signedIn || !profile || !wallet) {
+  if (!signedIn) {
     return (
       <div className="space-y-4">
         <div className="rounded-2xl border border-zinc-800 bg-[#111115] p-6 text-center space-y-2.5">
@@ -144,6 +150,41 @@ export const WalletView: React.FC<WalletViewProps> = ({
             Sign In to Wallet
           </button>
         </div>
+      </div>
+    );
+  }
+
+  if (!profile || !wallet) {
+    return (
+      <div className="rounded-2xl border border-zinc-800 bg-[#111115] p-8 text-center space-y-3">
+        <h1 className="text-2xl font-display font-extrabold text-zinc-100">
+          {accountLoading ? 'Loading Your Wallet...' : 'Could Not Sync Wallet'}
+        </h1>
+        <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
+          {accountLoading
+            ? 'Please wait a moment while we connect to your FF ADDA wallet.'
+            : accountError || 'Connection was interrupted. Tap Retry below to load your wallet.'}
+        </p>
+        {!accountLoading && (
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void onRefresh()}
+              className="h-10 px-5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs cursor-pointer"
+            >
+              Retry Sync
+            </button>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="h-10 px-5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-red-500/40 text-red-400 font-semibold text-xs cursor-pointer"
+              >
+                Sign Out
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }

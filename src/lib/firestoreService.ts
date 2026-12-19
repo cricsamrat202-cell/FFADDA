@@ -109,21 +109,41 @@ export async function ensureUserDocuments(user: {
   const walletRef = doc(db, 'wallets', uid);
   const adminRef = doc(db, 'admins', uid);
 
-  let publicSnap;
-  let privateSnap;
-  let walletSnap;
-  let adminSnap;
-
-  try {
-    [publicSnap, privateSnap, walletSnap, adminSnap] = await Promise.all([
+  const readCoreDocs = async () => {
+    const [pRes, uRes, wRes, aRes] = await Promise.allSettled([
       getDoc(publicRef),
       getDoc(privateRef),
       getDoc(walletRef),
       getDoc(adminRef),
     ]);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, `users/${uid}`);
+    return { pRes, uRes, wRes, aRes };
+  };
+
+  let { pRes, uRes, wRes, aRes } = await readCoreDocs();
+  if (pRes.status === 'rejected' || uRes.status === 'rejected' || wRes.status === 'rejected') {
+    try {
+      await auth.currentUser?.getIdToken(true);
+    } catch {
+      // ignore token refresh failure
+    }
+    await new Promise((r) => setTimeout(r, 350));
+    ({ pRes, uRes, wRes, aRes } = await readCoreDocs());
   }
+
+  if (pRes.status === 'rejected') {
+    handleFirestoreError(pRes.reason, OperationType.GET, `public_profiles/${uid}`);
+  }
+  if (uRes.status === 'rejected') {
+    handleFirestoreError(uRes.reason, OperationType.GET, `users/${uid}`);
+  }
+  if (wRes.status === 'rejected') {
+    handleFirestoreError(wRes.reason, OperationType.GET, `wallets/${uid}`);
+  }
+
+  const publicSnap = pRes.value;
+  const privateSnap = uRes.value;
+  const walletSnap = wRes.value;
+  const adminSnap = aRes.status === 'fulfilled' ? aRes.value : null;
 
   let pendingSignup: { ign?: string; freeFireUid?: string } = {};
   try {
@@ -140,7 +160,8 @@ export async function ensureUserDocuments(user: {
   let publicProfile: PublicProfile;
   if (!publicSnap.exists()) {
     const rawIgn = (pendingSignup.ign || name).trim();
-    const cleanIgn = (pendingSignup.ign ? rawIgn : rawIgn.replace(/[^a-zA-Z0-9 _-]/g, '')).slice(0, 40) || 'FFPlayer';
+    const cleaned = (pendingSignup.ign ? rawIgn : rawIgn.replace(/[^a-zA-Z0-9 _-]/g, '')).trim().slice(0, 40);
+    const cleanIgn = cleaned.length >= 2 ? cleaned : 'FFPlayer';
     const numericSeed = String(Math.abs(uid.split('').reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7)) % 900000000 + 100000000);
     const validPendingUid =
       pendingSignup.freeFireUid && /^[0-9]{5,20}$/.test(pendingSignup.freeFireUid)
@@ -148,7 +169,7 @@ export async function ensureUserDocuments(user: {
         : undefined;
     publicProfile = {
       uid,
-      ign: cleanIgn.length >= 2 ? cleanIgn : 'FFPlayer',
+      ign: cleanIgn,
       freeFireUid: validPendingUid || numericSeed,
       avatarUrl: ASSETS.defaultAvatar,
       referralCode: makeReferralCode(cleanIgn, uid),
@@ -207,12 +228,14 @@ export async function ensureUserDocuments(user: {
   let signupBonusAwarded = false;
   let signupBonusAmount = 0;
   if (!walletSnap.exists()) {
-    const [liveConfig, priorBonusSnap] = await Promise.all([
+    const [liveConfig, priorTxSnap] = await Promise.all([
       loadPlatformConfig(true),
-      getDoc(doc(db, 'transactions', `signup_bonus_${uid}`)).catch(() => null),
+      getDocs(query(collection(db, 'transactions'), where('userId', '==', uid), limit(25))).catch(() => null),
     ]);
-    const bonusAlreadyClaimed = Boolean(priorBonusSnap && priorBonusSnap.exists());
-    const bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
+    const bonusAlreadyClaimed = Boolean(
+      priorTxSnap && priorTxSnap.docs.some((d) => (d.data() as { type?: string }).type === 'signup_bonus')
+    );
+    let bonusAmount = bonusAlreadyClaimed ? 0 : getEffectiveSignupBonus(liveConfig);
     wallet = {
       userId: uid,
       availableBalance: bonusAmount,
@@ -222,10 +245,23 @@ export async function ensureUserDocuments(user: {
       mode: 'LIVE',
     };
     try {
-      await setDoc(walletRef, {
-        ...wallet,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(walletRef, {
+          ...wallet,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (firstErr) {
+        if (bonusAmount > 0) {
+          bonusAmount = 0;
+          wallet = { ...wallet, availableBalance: 0 };
+          await setDoc(walletRef, {
+            ...wallet,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw firstErr;
+        }
+      }
       if (bonusAmount > 0) {
         signupBonusAwarded = true;
         signupBonusAmount = bonusAmount;
@@ -260,8 +296,8 @@ export async function ensureUserDocuments(user: {
     wallet = walletSnap.data() as Wallet;
   }
 
-  const isAdmin = bootstrappedAdmin || adminSnap.exists() || privateUser.role === 'admin';
-  if (bootstrappedAdmin && !adminSnap.exists()) {
+  const isAdmin = bootstrappedAdmin || Boolean(adminSnap?.exists()) || privateUser.role === 'admin';
+  if (bootstrappedAdmin && !adminSnap?.exists()) {
     try {
       await setDoc(adminRef, {
         uid,

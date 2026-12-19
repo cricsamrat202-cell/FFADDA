@@ -42,6 +42,8 @@ interface ProfileViewProps {
   onOpenSubView: (view: SubView) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
+  accountLoading?: boolean;
+  accountError?: string;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -54,6 +56,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenSubView,
   onRefresh,
   onNotify,
+  accountLoading = false,
+  accountError = '',
 }) => {
   const [editing, setEditing] = useState(false);
   const [ign, setIgn] = useState(profile?.ign || '');
@@ -209,7 +213,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
-  if (!signedIn || !profile || !privateUser) {
+  if (!signedIn) {
     return (
       <div className="space-y-6">
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-10 text-center space-y-3">
@@ -258,6 +262,61 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </button>
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (!profile || !privateUser) {
+    return (
+      <div className="space-y-4">
+        <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-8 text-center space-y-3">
+          <h1 className="text-2xl font-display font-bold text-zinc-100">
+            {accountLoading ? 'Loading Your Profile...' : 'Could Not Sync Profile'}
+          </h1>
+          <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
+            {accountLoading
+              ? 'Please wait a moment while we load your FF ADDA account.'
+              : accountError || 'Connection was interrupted. Tap Retry Sync below to load your profile.'}
+          </p>
+          {!accountLoading && (
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void onRefresh()}
+                className="h-10 px-5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs cursor-pointer"
+              >
+                Retry Sync
+              </button>
+              <button
+                type="button"
+                onClick={() => void signOut(auth)}
+                className="h-10 px-5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-red-500/40 text-red-400 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            </div>
+          )}
+        </div>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => onOpenSubView('admin')}
+            className="w-full bg-[#111115] border border-orange-500/50 hover:bg-orange-500/10 rounded-2xl p-4 flex items-center justify-between transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 text-left">
+              <Shield className="w-5 h-5 text-orange-400" />
+              <div>
+                <p className="text-sm font-semibold text-zinc-100">Open Admin Dashboard</p>
+                <p className="text-xs text-zinc-400">
+                  Manage tournaments, payments, players, and settings.
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-5 h-5 text-orange-400" />
+          </button>
+        )}
       </div>
     );
   }
