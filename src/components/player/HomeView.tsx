@@ -1,11 +1,13 @@
 import React from 'react';
 import { ArrowRight, Trophy, Megaphone, Wallet as WalletIcon } from 'lucide-react';
-import type { LeaderboardEntry, PlayerTab, SubView, Tournament } from '../../types';
-import { formatCurrency } from '../../lib/constants';
+import type { LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
+import { ASSETS, formatCurrency } from '../../lib/constants';
+import { SafeImage } from '../SafeImage';
 import { TournamentCard } from './TournamentCard';
 import { useLanguage } from '../../lib/i18n';
 
 interface HomeViewProps {
+  config: PlatformConfig;
   tournaments: Tournament[];
   leaderboard: LeaderboardEntry[];
   registeredIds: Set<string>;
@@ -16,6 +18,7 @@ interface HomeViewProps {
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
+  config,
   tournaments,
   leaderboard,
   registeredIds,
@@ -25,59 +28,61 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onOpenSubView,
 }) => {
   const { t } = useLanguage();
-  const featured = tournaments.find((t) => t.featured) || tournaments[0];
   const liveList = tournaments.filter((t) => t.status === 'Live');
   const upcomingList = tournaments.filter((t) => t.status === 'Upcoming');
   const completedList = tournaments.filter((t) => t.status === 'Completed');
   const totalPrize = tournaments.reduce((sum, t) => sum + (t.prizePool || 0), 0);
   const totalSlotsFilled = tournaments.reduce((sum, t) => sum + (t.filledSlots || 0), 0);
 
+  const announcementTitle = (config.announcementTitle || '').trim() || t('hero_title_fallback');
+  const announcementText = (config.announcementText || '').trim() || t('hero_desc_fallback');
+  const announcementPhoto = (config.announcementImageUrl || '').trim() || ASSETS.heroBanner;
+
   return (
     <div className="space-y-4">
-      {/* Compact Announcement Banner */}
-      <section className="rounded-2xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-[#111115] to-[#A3FF12]/10 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-start gap-3 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-500/35 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
-            <Megaphone className="w-4 h-4 text-orange-400" />
-          </div>
-          <div className="min-w-0 space-y-0.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">
-                {featured ? `${featured.mode} · ${featured.mapName}` : t('hero_badge_fallback')}
-              </span>
-              <span aria-hidden="true" className="text-zinc-600">·</span>
-              <span className="text-[10px] font-mono text-[#A3FF12] font-semibold">
-                ● {liveList.length} live
-              </span>
+      {/* Live Admin Announcement Banner with Photo Below */}
+      <section className="rounded-2xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-[#111115] to-[#A3FF12]/10 p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-500/35 flex items-center justify-center shrink-0 mt-0.5">
+              <Megaphone className="w-4 h-4 text-orange-400" />
             </div>
-            <p className="text-sm sm:text-base font-display font-bold text-zinc-100 leading-snug truncate">
-              {featured ? featured.title : t('hero_title_fallback')}
-            </p>
-            <p className="text-xs text-zinc-400 leading-snug">
-              {featured
-                ? `${formatCurrency(featured.prizePool)} prize pool · ${formatCurrency(featured.perKillReward)} per kill · Fast UPI payouts.`
-                : t('hero_desc_fallback')}
-            </p>
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">
+                  {t('hero_badge_fallback')}
+                </span>
+                <span aria-hidden="true" className="text-zinc-600">·</span>
+                <span className="text-[10px] font-mono text-[#A3FF12] font-semibold">
+                  ● {liveList.length} live
+                </span>
+              </div>
+              <p className="text-base sm:text-lg font-display font-bold text-zinc-100 leading-snug">
+                {announcementTitle}
+              </p>
+              <p className="text-xs sm:text-sm text-zinc-300 leading-snug whitespace-pre-line">
+                {announcementText}
+              </p>
+            </div>
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => (featured ? onSelectTournament(featured) : onNavigateTab('tournaments'))}
-            className="h-9 px-3.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {featured ? t('btn_join_match') : t('btn_browse_matches')}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
           <button
             type="button"
             onClick={() => onNavigateTab('wallet')}
-            className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <WalletIcon className="w-3.5 h-3.5 text-[#A3FF12]" />
             {t('btn_add_cash')}
           </button>
+        </div>
+
+        <div className="rounded-xl overflow-hidden border border-zinc-800/90 bg-[#09090B]">
+          <SafeImage
+            src={announcementPhoto}
+            alt={announcementTitle}
+            fallbackLabel="FF ADDA"
+            className="w-full h-40 sm:h-52 md:h-60 object-cover"
+          />
         </div>
       </section>
 

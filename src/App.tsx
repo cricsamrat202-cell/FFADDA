@@ -839,6 +839,7 @@ function AppContent() {
 
           {!subView && activeTab === 'home' && (
             <HomeView
+              config={config}
               tournaments={tournaments}
               leaderboard={leaderboard}
               registeredIds={registeredIds}

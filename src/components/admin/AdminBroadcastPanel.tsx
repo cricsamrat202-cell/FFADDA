@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
-import { BellRing, Send, Info } from 'lucide-react';
-import type { AppNotification, PrivateUser } from '../../types';
-import { adminBroadcastNotification } from '../../lib/firestoreService';
+import React, { useEffect, useState } from 'react';
+import { BellRing, Send, Info, Megaphone, Upload, Trash2 } from 'lucide-react';
+import type { AppNotification, PlatformConfig, PrivateUser } from '../../types';
+import { ASSETS } from '../../lib/constants';
+import { compressBannerToDataUrl } from '../../lib/imageUtils';
+import { adminBroadcastNotification, saveHomeAnnouncement } from '../../lib/firestoreService';
 
 interface AdminBroadcastPanelProps {
+  config: PlatformConfig;
   users: PrivateUser[];
   onRefresh: () => Promise<void>;
   onPlatformRefresh: () => Promise<void>;
@@ -43,16 +46,79 @@ const TEMPLATES: Array<{
 ];
 
 export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
+  config,
   users,
   onRefresh,
   onPlatformRefresh,
   onNotify,
 }) => {
+  const [annTitle, setAnnTitle] = useState(config.announcementTitle || '');
+  const [annText, setAnnText] = useState(config.announcementText || '');
+  const [annImage, setAnnImage] = useState(config.announcementImageUrl || '');
+  const [annUploading, setAnnUploading] = useState(false);
+  const [annSaving, setAnnSaving] = useState(false);
+
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [category, setCategory] = useState<AppNotification['category']>('match');
   const [sending, setSending] = useState(false);
   const [lastResult, setLastResult] = useState<string>('');
+
+  useEffect(() => {
+    setAnnTitle(config.announcementTitle || '');
+    setAnnText(config.announcementText || '');
+    setAnnImage(config.announcementImageUrl || '');
+  }, [config.announcementTitle, config.announcementText, config.announcementImageUrl]);
+
+  const handleAnnPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAnnUploading(true);
+    try {
+      const compressed = await compressBannerToDataUrl(file);
+      setAnnImage(compressed);
+      onNotify('Announcement photo attached. Click Publish Announcement to show it to all users.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not upload photo.', 'error');
+    } finally {
+      setAnnUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handlePublishAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAnnSaving(true);
+    try {
+      await saveHomeAnnouncement(config, {
+        title: annTitle,
+        text: annText,
+        imageUrl: annImage,
+      });
+      await onPlatformRefresh();
+      onNotify('Home Announcement published live for all players!', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not publish announcement.', 'error');
+    } finally {
+      setAnnSaving(false);
+    }
+  };
+
+  const handleResetAnnouncement = async () => {
+    setAnnSaving(true);
+    try {
+      await saveHomeAnnouncement(config, { title: '', text: '', imageUrl: '' });
+      setAnnTitle('');
+      setAnnText('');
+      setAnnImage('');
+      await onPlatformRefresh();
+      onNotify('Announcement reset to default.', 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not reset announcement.', 'error');
+    } finally {
+      setAnnSaving(false);
+    }
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,14 +149,119 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs text-orange-400 font-semibold uppercase tracking-wider">Live Player Messaging</p>
-        <h2 className="text-3xl font-display font-bold text-zinc-100">Broadcast Notification Center</h2>
-        <p className="text-xs text-zinc-400">
-          Send a single message to every player&apos;s phone alert banner &amp; in-app notification bell instantly.
-        </p>
-      </div>
+    <div className="space-y-8">
+      {/* Live Home Announcement Banner Editor */}
+      <section className="bg-[#111115] border border-orange-500/35 rounded-2xl p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <p className="text-xs text-[#A3FF12] font-semibold uppercase tracking-wider flex items-center gap-1.5">
+              <Megaphone className="w-3.5 h-3.5" />
+              Home Banner (Visible to All Users)
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-display font-bold text-zinc-100">Home Announcement</h2>
+            <p className="text-xs text-zinc-400">
+              Whatever text and photo you publish here instantly shows inside the Announcement banner on every player&apos;s home page.
+            </p>
+          </div>
+          {(config.announcementTitle || config.announcementText || config.announcementImageUrl) && (
+            <button
+              type="button"
+              disabled={annSaving}
+              onClick={handleResetAnnouncement}
+              className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-red-500/40 text-xs text-red-300 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Reset Default
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handlePublishAnnouncement} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="space-y-3">
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-400">Announcement Headline</span>
+              <input
+                maxLength={120}
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="e.g. Tonight 9 PM ₹1000 Squad Tournament!"
+                className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-xs text-zinc-400">Announcement Message</span>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={annText}
+                onChange={(e) => setAnnText(e.target.value)}
+                placeholder="Write any announcement, match timing, bonus offer, or notice for all players..."
+                className="w-full p-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs text-zinc-100"
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-100 cursor-pointer">
+                <Upload className="w-4 h-4 text-orange-400" />
+                {annUploading ? 'Uploading...' : annImage ? 'Change Photo' : 'Upload Photo'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={handleAnnPhotoUpload}
+                  className="hidden"
+                />
+              </label>
+              {annImage && (
+                <button
+                  type="button"
+                  onClick={() => setAnnImage('')}
+                  className="h-10 px-3 rounded-xl bg-red-500/15 border border-red-500/35 text-xs text-red-300 cursor-pointer"
+                >
+                  Remove Photo
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={annSaving || annUploading}
+                className="h-10 px-5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] disabled:opacity-50 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Megaphone className="w-3.5 h-3.5" />
+                {annSaving ? 'Publishing...' : 'Publish Announcement'}
+              </button>
+            </div>
+          </div>
+
+          {/* Live Player Preview */}
+          <div className="rounded-2xl border border-orange-500/30 bg-gradient-to-r from-orange-500/10 via-[#09090B] to-[#A3FF12]/10 p-3.5 space-y-2.5">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-orange-400 font-semibold">
+              Live Preview (How Players See It)
+            </p>
+            <div className="space-y-0.5">
+              <p className="text-sm font-display font-bold text-zinc-100 leading-snug">
+                {annTitle.trim() || 'Daily Free Fire Tournaments Are Live!'}
+              </p>
+              <p className="text-xs text-zinc-400 leading-snug">
+                {annText.trim() || 'Join Solo, Duo & Squad matches with protected room IDs and fast UPI payouts.'}
+              </p>
+            </div>
+            <div className="rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950">
+              <img
+                src={annImage || ASSETS.heroBanner}
+                alt="Announcement preview"
+                className="w-full h-36 object-cover"
+              />
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <div className="space-y-6">
+        <div>
+          <p className="text-xs text-orange-400 font-semibold uppercase tracking-wider">Live Player Messaging</p>
+          <h2 className="text-3xl font-display font-bold text-zinc-100">Broadcast Notification Center</h2>
+          <p className="text-xs text-zinc-400">
+            Send a single message to every player&apos;s phone alert banner &amp; in-app notification bell instantly.
+          </p>
+        </div>
 
       {/* Quick Templates */}
       <div className="flex flex-wrap gap-2">
@@ -218,7 +389,7 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
           </div>
         </div>
       </div>
-
+      </div>
     </div>
   );
 };

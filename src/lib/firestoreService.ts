@@ -959,6 +959,16 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
     minWithdrawal,
     livePaymentsEnabled: config.livePaymentsEnabled ?? true,
     depositNote: String(config.depositNote ?? DEFAULT_DEPOSIT_NOTE).trim().slice(0, 300),
+    announcementTitle: String(config.announcementTitle ?? '').trim().slice(0, 120),
+    announcementText: String(config.announcementText ?? '').trim().slice(0, 500),
+    announcementImageUrl: (() => {
+      const rawAnnImg = String(config.announcementImageUrl ?? '').trim();
+      const validAnnImg =
+        rawAnnImg === '' ||
+        (rawAnnImg.length <= 500 && (rawAnnImg.startsWith('https://') || rawAnnImg.startsWith('/assets/'))) ||
+        (rawAnnImg.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(rawAnnImg));
+      return validAnnImg ? rawAnnImg : '';
+    })(),
     updatedAt: serverTimestamp(),
   };
   if (config.complianceChecks && typeof config.complianceChecks === 'object') {
@@ -1013,6 +1023,29 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
     }
     throw new Error('Could not save settings right now. Please check your internet and try again.');
   }
+}
+
+export async function saveHomeAnnouncement(
+  currentConfig: PlatformConfig,
+  announcement: { title: string; text: string; imageUrl: string }
+): Promise<void> {
+  const cleanTitle = announcement.title.trim().slice(0, 120);
+  const cleanText = announcement.text.trim().slice(0, 500);
+  const cleanImage = announcement.imageUrl.trim();
+  const isValidImage =
+    cleanImage === '' ||
+    (cleanImage.length <= 500 && (cleanImage.startsWith('https://') || cleanImage.startsWith('/assets/'))) ||
+    (cleanImage.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(cleanImage));
+  if (!isValidImage) {
+    throw new Error('Invalid announcement photo. Please upload a JPG, PNG, or WebP image.');
+  }
+
+  await savePlatformConfig({
+    ...currentConfig,
+    announcementTitle: cleanTitle,
+    announcementText: cleanText,
+    announcementImageUrl: cleanImage,
+  });
 }
 
 export async function saveSecurityReport(report: SecurityScanReport): Promise<void> {

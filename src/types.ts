@@ -276,6 +276,9 @@ export interface PlatformConfig {
   minWithdrawal?: number;
   livePaymentsEnabled?: boolean;
   depositNote?: string;
+  announcementTitle?: string;
+  announcementText?: string;
+  announcementImageUrl?: string;
   complianceChecks?: ComplianceChecks;
   aiModeLabel?: string;
   demoDataSeeded?: boolean;

@@ -96,7 +96,7 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: React.ComponentT
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'payments', label: 'Payments (UPI)', icon: WalletIcon },
   { id: 'results', label: 'Kills & Results', icon: Crosshair },
-  { id: 'broadcast', label: 'Notify All Players', icon: BellRing },
+  { id: 'broadcast', label: 'Announcements & Notify', icon: BellRing },
   { id: 'tournaments', label: 'Tournaments', icon: Swords },
   { id: 'rooms', label: 'Room Access', icon: Lock },
   { id: 'players', label: 'Players & Wallets', icon: Users },
@@ -1334,6 +1334,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {section === 'broadcast' && (
           <AdminBroadcastPanel
+            config={config}
             users={users}
             onRefresh={refresh}
             onPlatformRefresh={onPlatformRefresh}
