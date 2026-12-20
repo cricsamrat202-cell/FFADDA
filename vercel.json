@@ -16,11 +16,20 @@
       ]
     },
     {
-      "source": "/(index.html|sw.js|manifest.webmanifest)",
+      "source": "/(index.html|sw.js|manifest.webmanifest|admin)",
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "no-cache"
+          "value": "no-store, no-cache, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/workbox-(.*)\\.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate"
         }
       ]
     }

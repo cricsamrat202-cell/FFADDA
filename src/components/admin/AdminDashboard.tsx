@@ -187,16 +187,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [playerSearch, setPlayerSearch] = useState('');
 
   const refreshingRef = useRef(false);
+  const refreshStartedAtRef = useRef(0);
+  const lastSyncAtRef = useRef(0);
 
-  const refresh = async () => {
-    if (refreshingRef.current) return;
+  const refresh = async (forceToken = false) => {
+    const now = Date.now();
+    // Auto-release a stuck refresh lock if the browser slept for a long time mid-request
+    if (refreshingRef.current && now - refreshStartedAtRef.current < 20_000) {
+      return;
+    }
     refreshingRef.current = true;
+    refreshStartedAtRef.current = now;
     setLoading(true);
     try {
-      const [bundle, adminList] = await Promise.all([
-        loadAdminBundle(),
-        loadAdmins().catch(() => [] as AdminRecord[]),
-      ]);
+      const executeFetch = async () => {
+        const [bundle, adminList] = await Promise.all([
+          loadAdminBundle(),
+          loadAdmins().catch(() => [] as AdminRecord[]),
+        ]);
+        return { bundle, adminList };
+      };
+
+      if (forceToken && auth.currentUser) {
+        await auth.currentUser.getIdToken(true).catch(() => {});
+      }
+
+      let result;
+      try {
+        result = await executeFetch();
+      } catch (firstErr) {
+        if (auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+          result = await executeFetch();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const { bundle, adminList } = result;
+      lastSyncAtRef.current = Date.now();
       setTournaments(bundle.tournaments);
       setUsers(bundle.users);
       setProfiles(bundle.profiles);
@@ -216,11 +245,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setLoading(false);
       refreshingRef.current = false;
+      refreshStartedAtRef.current = 0;
     }
   };
 
   useEffect(() => {
     void refresh();
+  }, []);
+
+  // Automatically refresh Auth token & re-sync when Admin Panel wakes up after idle / sleep
+  useEffect(() => {
+    const syncIfStale = (force = false) => {
+      if (!force && document.visibilityState !== 'visible') return;
+      const idleMs = Date.now() - (lastSyncAtRef.current || 0);
+      if (!force && idleMs < 5 * 60_000) return;
+      void refresh(true);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncIfStale(false);
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        syncIfStale(true);
+      }
+    };
+    const onOnline = () => {
+      syncIfStale(true);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+    };
   }, []);
 
   useEffect(() => {

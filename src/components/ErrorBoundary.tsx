@@ -1,5 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RotateCcw, RefreshCw } from 'lucide-react';
+import { hardReloadApp, isChunkLoadError } from '../lib/recovery';
 
 interface Props {
   children: React.ReactNode;
@@ -10,27 +11,23 @@ interface Props {
 interface State {
   hasError: boolean;
   message: string;
-}
-
-function isChunkLoadError(msg: string): boolean {
-  return /ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk/i.test(
-    msg
-  );
+  reloading: boolean;
 }
 
 export class ErrorBoundary extends React.Component<Props, State> {
-  state: State = { hasError: false, message: '' };
+  state: State = { hasError: false, message: '', reloading: false };
 
-  static getDerivedStateFromError(error: Error): State {
+  static getDerivedStateFromError(error: Error): Partial<State> {
     return {
       hasError: true,
       message: error?.message || 'Unexpected issue occurred.',
+      reloading: false,
     };
   }
 
   componentDidUpdate(prevProps: Props) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, message: '' });
+      this.setState({ hasError: false, message: '', reloading: false });
     }
   }
 
@@ -38,12 +35,18 @@ export class ErrorBoundary extends React.Component<Props, State> {
     console.error('UI ErrorBoundary recovered:', error);
   }
 
+  handleHardReload = () => {
+    if (this.state.reloading) return;
+    this.setState({ reloading: true });
+    void hardReloadApp();
+  };
+
   handleRetry = () => {
     if (isChunkLoadError(this.state.message)) {
-      window.location.reload();
+      this.handleHardReload();
       return;
     }
-    this.setState({ hasError: false, message: '' });
+    this.setState({ hasError: false, message: '', reloading: false });
   };
 
   render() {
@@ -51,7 +54,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       const chunkErr = isChunkLoadError(this.state.message);
       let friendly = 'A temporary glitch occurred. Tap Try Again to continue without losing your data.';
       if (chunkErr) {
-        friendly = 'A newer version of FF ADDA is available. Tap Reload App to load the latest update smoothly.';
+        friendly = 'A newer version of FF ADDA is available. Tap Update Now to refresh cleanly without stale cache.';
       } else {
         try {
           const parsed = JSON.parse(this.state.message) as { error?: string };
@@ -84,16 +87,18 @@ export class ErrorBoundary extends React.Component<Props, State> {
             <div className="flex flex-wrap gap-2.5">
               <button
                 type="button"
+                disabled={this.state.reloading}
                 onClick={this.handleRetry}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-semibold text-sm transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] disabled:opacity-60 text-zinc-950 font-semibold text-sm transition-colors cursor-pointer"
               >
-                <RefreshCw className="w-4 h-4" />
-                {chunkErr ? 'Update Now' : 'Try Again'}
+                <RefreshCw className={`w-4 h-4 ${this.state.reloading ? 'animate-spin' : ''}`} />
+                {this.state.reloading ? 'Refreshing...' : chunkErr ? 'Update Now' : 'Try Again'}
               </button>
               <button
                 type="button"
-                onClick={() => window.location.reload()}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-100 font-semibold text-sm transition-colors cursor-pointer"
+                disabled={this.state.reloading}
+                onClick={this.handleHardReload}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 disabled:opacity-60 text-zinc-100 font-semibold text-sm transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
                 Reload App

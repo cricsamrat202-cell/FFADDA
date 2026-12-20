@@ -47,6 +47,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { HomeView } from './components/player/HomeView';
 import { TournamentDetailModal } from './components/player/TournamentDetailModal';
 import { LanguageProvider, LanguageSelector, useLanguage } from './lib/i18n';
+import { isChunkLoadError, markAppHealthy, triggerChunkRecoveryReload } from './lib/recovery';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -58,22 +59,19 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
       await new Promise((r) => setTimeout(r, 450));
       try {
         return await factory();
-      } catch (retryErr) {
-        const msg = retryErr instanceof Error ? retryErr.message : String(err ?? '');
-        if (/ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
-          try {
-            const flag = 'ff_adda_chunk_reloaded';
-            if (!sessionStorage.getItem(flag)) {
-              sessionStorage.setItem(flag, '1');
-              window.location.reload();
+      } catch (firstRetryErr) {
+        await new Promise((r) => setTimeout(r, 900));
+        try {
+          return await factory();
+        } catch (retryErr) {
+          const msg = retryErr instanceof Error ? retryErr.message : String(firstRetryErr ?? err ?? '');
+          if (isChunkLoadError(msg)) {
+            if (triggerChunkRecoveryReload()) {
               return new Promise<{ default: T }>(() => {});
             }
-            sessionStorage.removeItem(flag);
-          } catch {
-            // fall through to ErrorBoundary
           }
+          throw retryErr;
         }
-        throw retryErr;
       }
     }
   });
@@ -242,13 +240,36 @@ function AppContent() {
     setAccountLoading(true);
     setAccountError('');
     try {
-      const ensured = await ensureUserDocuments({
-        uid: user.uid,
-        email: user.email,
-        emailVerified: user.emailVerified,
-        displayName: user.displayName,
-        phoneNumber: user.phoneNumber,
-      });
+      const fetchAccount = async () => {
+        const ensured = await ensureUserDocuments({
+          uid: user.uid,
+          email: user.email,
+          emailVerified: user.emailVerified,
+          displayName: user.displayName,
+          phoneNumber: user.phoneNumber,
+        });
+        const pData = await loadPlayerData(user.uid);
+        return { ensured, pData };
+      };
+
+      let result;
+      try {
+        result = await fetchAccount();
+      } catch (firstErr) {
+        const firstRaw = firstErr instanceof Error ? firstErr.message : '';
+        if (/permission-denied|unauthenticated|auth\/|token|unavailable|network|offline/i.test(firstRaw)) {
+          try {
+            await user.getIdToken(true);
+          } catch {
+            // continue to retry or fail cleanly
+          }
+          result = await fetchAccount();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      const { ensured, pData } = result;
       if (auth.currentUser?.uid !== user.uid) return;
       setProfile(ensured.publicProfile);
       setPrivateUser(ensured.privateUser);
@@ -263,8 +284,6 @@ function AppContent() {
         );
       }
 
-      const pData = await loadPlayerData(user.uid);
-      if (auth.currentUser?.uid !== user.uid) return;
       setRegistrations(pData.registrations);
       setTransactions(pData.transactions);
       setWithdrawals(pData.withdrawals);
@@ -298,6 +317,7 @@ function AppContent() {
   }, [refreshPublic, refreshPlayer]);
 
   useEffect(() => {
+    markAppHealthy();
     void refreshPublic();
     fetch('/api/health')
       .then((r) => r.json())
@@ -311,6 +331,61 @@ function AppContent() {
     }, 15_000);
     return () => clearInterval(timer);
   }, [refreshPublic]);
+
+  // Recover gracefully when waking from long background idle (e.g. 6-7+ hours),
+  // bfcache restore, or returning from offline.
+  useEffect(() => {
+    let lastActiveAt = Date.now();
+    let recovering = false;
+
+    const handleWakeUp = async (force = false) => {
+      if (recovering) return;
+      if (!force && document.visibilityState !== 'visible') return;
+      const idleMs = Date.now() - lastActiveAt;
+      if (!force && idleMs < 5 * 60_000) return;
+
+      recovering = true;
+      lastActiveAt = Date.now();
+      markAppHealthy();
+      setNowMs(Date.now());
+      try {
+        if (auth.currentUser) {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+        }
+        await refreshPublic(true);
+        if (auth.currentUser) {
+          await refreshPlayer(auth.currentUser);
+        }
+      } finally {
+        recovering = false;
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        lastActiveAt = Date.now();
+      } else {
+        void handleWakeUp(false);
+      }
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void handleWakeUp(true);
+      }
+    };
+    const onOnline = () => {
+      void handleWakeUp(true);
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [refreshPublic, refreshPlayer]);
 
   useEffect(() => {
     const canonicalHref = window.location.origin + window.location.pathname;
@@ -497,7 +572,7 @@ function AppContent() {
       );
     }
     return (
-      <ErrorBoundary>
+      <ErrorBoundary resetKey={`admin_${fbUser.uid}`}>
         <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
         <Suspense fallback={<div className="min-h-screen bg-[#09090B] flex items-center justify-center text-sm text-zinc-400">Loading Admin Panel...</div>}>
           <AdminDashboard

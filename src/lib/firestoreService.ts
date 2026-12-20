@@ -1391,6 +1391,15 @@ export async function loadAdminBundle(): Promise<{
     getDocs(query(collection(db, 'security_reports'), limit(10))),
   ]);
 
+  const coreResults = [tS, uS, pS, walS, txS, wS];
+  const anyCoreFulfilled = coreResults.some((res) => res.status === 'fulfilled');
+  if (!anyCoreFulfilled) {
+    const firstRejected = coreResults.find((res): res is PromiseRejectedResult => res.status === 'rejected');
+    throw firstRejected?.reason instanceof Error
+      ? firstRejected.reason
+      : new Error('Admin connection timed out. Please retry.');
+  }
+
   const docsOf = (res: PromiseSettledResult<{ docs: Array<{ id: string; data: () => unknown }> }>) =>
     res.status === 'fulfilled' ? res.value.docs : [];
 
