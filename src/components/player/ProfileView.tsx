@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Trash2,
   X,
+  Send,
 } from 'lucide-react';
 import {
   signOut,
@@ -26,7 +27,7 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../firebase';
 import type { PrivateUser, PublicProfile, SubView } from '../../types';
-import { ASSETS, formatDateTime } from '../../lib/constants';
+import { ASSETS, DEFAULT_TELEGRAM_GROUP_URL, formatDateTime } from '../../lib/constants';
 import { deleteMyAccountData, updateProfileInfo } from '../../lib/firestoreService';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
@@ -245,8 +246,30 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
+          <button
+            type="button"
+            onClick={() => onOpenSubView('leaderboard')}
+            className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-3">
+              <Trophy className="w-4 h-4 text-orange-400" />
+              {t('menu_leaderboard')}
+            </span>
+            <ChevronRight className="w-4 h-4 text-zinc-500" />
+          </button>
+          <a
+            href={DEFAULT_TELEGRAM_GROUP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-sky-500/10 transition-colors"
+          >
+            <span className="flex items-center gap-3">
+              <Send className="w-4 h-4 text-sky-400" />
+              {t('menu_telegram')}
+            </span>
+            <ChevronRight className="w-4 h-4 text-sky-400/70" />
+          </a>
           {[
-            { view: 'leaderboard' as const, label: t('menu_leaderboard'), icon: Trophy },
             { view: 'support' as const, label: t('menu_support'), icon: HelpCircle },
             { view: 'legal' as const, label: t('menu_legal'), icon: FileText },
           ].map(({ view, label, icon: Icon }) => (
@@ -570,6 +593,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             sub: unreadNotifications > 0 ? `${unreadNotifications} unread` : 'All caught up',
             icon: Bell,
           },
+        ].map(({ view, label, sub, icon: Icon }) => (
+          <button
+            key={view}
+            type="button"
+            onClick={() => onOpenSubView(view)}
+            className="w-full h-16 px-4 flex items-center justify-between text-left hover:bg-zinc-900/50 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <Icon className="w-4 h-4 text-orange-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-zinc-100 truncate">{label}</p>
+                <p className="text-xs text-zinc-500 truncate">{sub}</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+          </button>
+        ))}
+
+        <a
+          href={DEFAULT_TELEGRAM_GROUP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full h-16 px-4 flex items-center justify-between text-left hover:bg-sky-500/10 transition-colors"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <Send className="w-4 h-4 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-zinc-100 truncate">{t('menu_telegram')}</p>
+              <p className="text-xs text-sky-400/90 truncate">{t('menu_telegram_sub')}</p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-sky-400/70 shrink-0" />
+        </a>
+
+        {[
           { view: 'support' as const, label: t('menu_support'), sub: 'FAQ & ticket history', icon: HelpCircle },
           { view: 'legal' as const, label: t('menu_legal'), sub: 'Terms, Privacy, Refund & Fair Play', icon: FileText },
         ].map(({ view, label, sub, icon: Icon }) => (
