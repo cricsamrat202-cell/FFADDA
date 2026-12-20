@@ -487,6 +487,28 @@ function AppContent() {
     [leaderboard, profile]
   );
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isAdm = subView === 'admin';
+    let manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!manifestLink) {
+      manifestLink = document.createElement('link');
+      manifestLink.rel = 'manifest';
+      document.head.appendChild(manifestLink);
+    }
+    const targetManifest = isAdm ? '/manifest-admin.webmanifest' : '/manifest.webmanifest';
+    if (manifestLink.getAttribute('href') !== targetManifest) {
+      manifestLink.setAttribute('href', targetManifest);
+    }
+    document.title = isAdm
+      ? 'FF ADDA Admin – Owner Control Panel'
+      : 'FF ADDA – Free Fire Esports Tournament & UPI Wallet App';
+    const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitle) {
+      appleTitle.setAttribute('content', isAdm ? 'FF Admin' : 'FF ADDA');
+    }
+  }, [subView]);
+
   const exitAdminRoute = () => {
     setSubView(null);
     if (typeof window !== 'undefined' && isAdminUrl()) {

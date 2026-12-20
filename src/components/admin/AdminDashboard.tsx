@@ -28,8 +28,11 @@ import {
   Download,
   Clock,
   UserPlus,
+  Bell,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, onSnapshot, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import type {
   AdminRecord,
@@ -84,6 +87,14 @@ import { AdminKillTracker } from './AdminKillTracker';
 import { AdminBroadcastPanel } from './AdminBroadcastPanel';
 import { AdminTeamPanel } from './AdminTeamPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
+import { PWAInstallButton } from '../PWAInstallButton';
+import {
+  getPhoneNotificationPermission,
+  playAlertChime,
+  requestPhoneNotificationPermission,
+  showPhoneNotification,
+  type PhoneNotifPermission,
+} from '../../lib/phoneNotifications';
 
 interface AdminDashboardProps {
   config: PlatformConfig;
@@ -116,7 +127,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onPlatformRefresh,
   onNotify,
 }) => {
-  const [section, setSection] = useState<AdminSection>('overview');
+  const [section, setSection] = useState<AdminSection>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const tab = new URLSearchParams(window.location.search).get('tab');
+    const valid = NAV_ITEMS.some((item) => item.id === tab);
+    return valid ? (tab as AdminSection) : 'overview';
+  });
+  const [notifPerm, setNotifPerm] = useState<PhoneNotifPermission>(() => getPhoneNotificationPermission());
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.localStorage.getItem('ffadda_admin_sound_enabled') !== '0';
+  });
+  const soundEnabledRef = useRef(soundEnabled);
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ffadda_admin_sound_enabled', soundEnabled ? '1' : '0');
+    }
+  }, [soundEnabled]);
   const [loading, setLoading] = useState(true);
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [users, setUsers] = useState<PrivateUser[]>([]);
@@ -290,6 +318,136 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     setCfgDraft(config);
   }, [config]);
+
+  // Real-time live listeners for incoming Deposit & Withdrawal requests -> Phone Notification + Chime
+  useEffect(() => {
+    if (!auth.currentUser) return;
+    const seenDeposits = new Set<string>();
+    const seenWithdrawals = new Set<string>();
+    let depositsReady = false;
+    let withdrawalsReady = false;
+
+    const depositQuery = query(
+      collection(db, 'transactions'),
+      where('status', 'in', ['Pending', 'Under Review'])
+    );
+    const withdrawalQuery = query(
+      collection(db, 'withdrawals'),
+      where('status', 'in', ['Pending', 'Under Review'])
+    );
+
+    const unsubDeposits = onSnapshot(
+      depositQuery,
+      (snap) => {
+        const livePending = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
+          .filter((tx) => tx.type === 'deposit');
+
+        if (!depositsReady) {
+          livePending.forEach((tx) => seenDeposits.add(tx.id));
+          depositsReady = true;
+          return;
+        }
+
+        const fresh = livePending.filter((tx) => !seenDeposits.has(tx.id));
+        livePending.forEach((tx) => seenDeposits.add(tx.id));
+        if (fresh.length === 0) return;
+
+        setTransactions((prev) => {
+          const map = new Map(prev.map((item) => [item.id, item]));
+          for (const tx of fresh) {
+            map.set(tx.id, tx);
+          }
+          return Array.from(map.values());
+        });
+
+        for (const tx of fresh) {
+          const title = `New Deposit: ${formatCurrency(tx.amount)}`;
+          const body = `${tx.userIgn || 'Player'} sent a deposit request (UTR: ${tx.utrOrRef || 'N/A'})`;
+          onNotify(`${title} · ${tx.userIgn || 'Player'}`, 'info');
+          if (soundEnabledRef.current) playAlertChime();
+          void showPhoneNotification(title, body, `deposit_${tx.id}`, '/admin?tab=payments');
+        }
+      },
+      () => {
+        // Ignore transient offline/auth listener errors; manual refresh handles recovery
+      }
+    );
+
+    const unsubWithdrawals = onSnapshot(
+      withdrawalQuery,
+      (snap) => {
+        const livePending = snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<WithdrawalRequest, 'id'>),
+        }));
+
+        if (!withdrawalsReady) {
+          livePending.forEach((w) => seenWithdrawals.add(w.id));
+          withdrawalsReady = true;
+          return;
+        }
+
+        const fresh = livePending.filter((w) => !seenWithdrawals.has(w.id));
+        livePending.forEach((w) => seenWithdrawals.add(w.id));
+        if (fresh.length === 0) return;
+
+        setWithdrawals((prev) => {
+          const map = new Map(prev.map((item) => [item.id, item]));
+          for (const w of fresh) {
+            map.set(w.id, w);
+          }
+          return Array.from(map.values());
+        });
+
+        for (const w of fresh) {
+          const title = `New Withdrawal: ${formatCurrency(w.amount)}`;
+          const body = `${w.userIgn || 'Player'} requested payout (${w.payoutMethod || 'UPI'})`;
+          onNotify(`${title} · ${w.userIgn || 'Player'}`, 'info');
+          if (soundEnabledRef.current) playAlertChime();
+          void showPhoneNotification(title, body, `withdraw_${w.id}`, '/admin?tab=payments');
+        }
+      },
+      () => {
+        // Ignore transient offline/auth listener errors
+      }
+    );
+
+    return () => {
+      unsubDeposits();
+      unsubWithdrawals();
+    };
+  }, []);
+
+  const handleEnableAdminAlerts = async () => {
+    const res = await requestPhoneNotificationPermission();
+    setNotifPerm(res);
+    if (res === 'granted') {
+      if (soundEnabledRef.current) playAlertChime();
+      await showPhoneNotification(
+        'FF ADDA Admin Alerts Active',
+        'You will get a phone notification for every new deposit & withdrawal request.',
+        'admin-alerts-test',
+        '/admin?tab=payments'
+      );
+      onNotify('Phone alerts enabled! Test notification sent.', 'success');
+    } else if (res === 'denied') {
+      onNotify('Notifications blocked in browser settings. Enable them to get phone alerts.', 'error');
+    } else {
+      onNotify('Phone notifications are not supported in this browser view.', 'info');
+    }
+  };
+
+  const handleTestAdminAlert = async () => {
+    if (soundEnabledRef.current) playAlertChime();
+    const ok = await showPhoneNotification(
+      'Test Deposit Alert: ₹100',
+      'Live phone notification is working for FF ADDA Admin.',
+      `admin-test-${Date.now()}`,
+      '/admin?tab=payments'
+    );
+    onNotify(ok ? 'Test phone alert sent!' : 'Enable notifications first.', ok ? 'success' : 'info');
+  };
 
   const handleSeed = async () => {
     try {
@@ -671,40 +829,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     <div className="min-h-screen bg-[#09090B] text-zinc-100 flex flex-col lg:flex-row">
       {/* Dedicated Personal Admin Sidebar */}
       <aside className="lg:w-64 bg-[#111115] border-b lg:border-b-0 lg:border-r border-zinc-800 p-4 flex flex-col gap-4 shrink-0">
-        <div className="flex items-center justify-between lg:block">
-          <div>
-            <p className="text-[11px] text-[#A3FF12] font-semibold tracking-wide">Owner Control Panel</p>
-            <h1 className="text-2xl font-display font-extrabold tracking-tight text-zinc-100">
-              FF ADDA
-            </h1>
-            <p className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{ownerEmail}</p>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2 lg:block">
+            <div className="min-w-0">
+              <p className="text-[11px] text-[#A3FF12] font-semibold tracking-wide">Owner Control Panel</p>
+              <h1 className="text-2xl font-display font-extrabold tracking-tight text-zinc-100">
+                FF ADDA
+              </h1>
+              <p className="text-[10px] font-mono text-zinc-500 truncate mt-0.5">{ownerEmail}</p>
+            </div>
+            <div className="flex flex-wrap gap-2 lg:mt-3 shrink-0">
+              <button
+                type="button"
+                onClick={onExit}
+                className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-orange-500/40 text-xs text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                Player App
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const adminUrl = `${window.location.origin}/admin`;
+                  try {
+                    await navigator.clipboard.writeText(adminUrl);
+                    onNotify(`Admin link copied: ${adminUrl}`, 'success');
+                  } catch {
+                    onNotify(`Bookmark this link: ${adminUrl}`, 'info');
+                  }
+                }}
+                className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-[#A3FF12]/40 text-xs text-[#A3FF12] inline-flex items-center gap-1.5 cursor-pointer"
+                title="Copy permanent Admin Panel link"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                Copy Link
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2 lg:mt-3">
-            <button
-              type="button"
-              onClick={onExit}
-              className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-orange-500/40 text-xs text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Player App
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const adminUrl = `${window.location.origin}/admin`;
-                try {
-                  await navigator.clipboard.writeText(adminUrl);
-                  onNotify(`Admin link copied: ${adminUrl}`, 'success');
-                } catch {
-                  onNotify(`Bookmark this link: ${adminUrl}`, 'info');
-                }
-              }}
-              className="h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-[#A3FF12]/40 text-xs text-[#A3FF12] inline-flex items-center gap-1.5 cursor-pointer"
-              title="Copy permanent Admin Panel link"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              Copy Link
-            </button>
+          <div className="space-y-2">
+            <PWAInstallButton appName="FF ADDA Admin" label="Install Admin App" fullWidth />
+            <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      notifPerm === 'granted' ? 'bg-[#A3FF12]' : notifPerm === 'denied' ? 'bg-red-500' : 'bg-amber-400'
+                    }`}
+                  />
+                  {notifPerm === 'granted' ? 'Phone Alerts ON' : notifPerm === 'denied' ? 'Alerts Blocked' : 'Phone Alerts'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSoundEnabled((v) => !v)}
+                  className="p-1.5 rounded-lg bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-zinc-100 cursor-pointer"
+                  title={soundEnabled ? 'Mute alert sound' : 'Unmute alert sound'}
+                  aria-label="Toggle alert sound"
+                >
+                  {soundEnabled ? <Volume2 className="w-3.5 h-3.5 text-[#A3FF12]" /> : <VolumeX className="w-3.5 h-3.5 text-zinc-500" />}
+                </button>
+              </div>
+              {notifPerm === 'granted' ? (
+                <button
+                  type="button"
+                  onClick={handleTestAdminAlert}
+                  className="w-full h-8 rounded-lg bg-zinc-900 border border-zinc-800 hover:border-[#A3FF12]/40 text-[11px] font-medium text-[#A3FF12] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Bell className="w-3 h-3" />
+                  Send Test Alert
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleEnableAdminAlerts}
+                  className="w-full h-8 rounded-lg bg-[#A3FF12]/15 border border-[#A3FF12]/40 hover:bg-[#A3FF12]/25 text-[11px] font-semibold text-[#A3FF12] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Bell className="w-3 h-3" />
+                  Enable Alerts
+                </button>
+              )}
+            </div>
           </div>
         </div>
 

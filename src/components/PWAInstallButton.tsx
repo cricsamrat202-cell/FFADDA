@@ -4,9 +4,17 @@ import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
 interface PWAInstallButtonProps {
   compact?: boolean;
+  appName?: string;
+  label?: string;
+  fullWidth?: boolean;
 }
 
-export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
+  compact = false,
+  appName = 'FF ADDA',
+  label,
+  fullWidth = false,
+}) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
@@ -20,6 +28,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
     setShowGuide(true);
   };
 
+  const buttonText =
+    label || (isInstallable ? 'Install App' : isIOS ? 'Add App' : 'Get App');
+
   return (
     <>
       <button
@@ -28,18 +39,16 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
         className={
           compact
             ? 'h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-orange-500/60 text-xs font-semibold text-zinc-100 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors'
-            : 'h-11 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors'
+            : `h-10 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${fullWidth ? 'w-full' : ''}`
         }
-        title="Install FF ADDA App"
+        title={`Install ${appName} App`}
       >
         {isInstallable ? (
-          <Download className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <Download className={`w-3.5 h-3.5 shrink-0 ${compact ? 'text-orange-400' : 'text-zinc-950'}`} />
         ) : (
-          <Smartphone className="w-3.5 h-3.5 text-orange-400 shrink-0" />
+          <Smartphone className={`w-3.5 h-3.5 shrink-0 ${compact ? 'text-orange-400' : 'text-zinc-950'}`} />
         )}
-        <span className={compact ? 'hidden sm:inline' : ''}>
-          {isInstallable ? 'Install App' : isIOS ? 'Add App' : 'Get App'}
-        </span>
+        <span className={compact ? 'hidden sm:inline' : ''}>{buttonText}</span>
       </button>
 
       {showGuide && (
@@ -55,11 +64,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               <div className="flex items-center gap-3">
                 <img
                   src="/pwa-192x192.png"
-                  alt="FF ADDA"
+                  alt={appName}
                   className="w-11 h-11 rounded-xl border border-zinc-700"
                 />
                 <div>
-                  <h3 className="text-lg font-display font-bold text-zinc-100">Install FF ADDA</h3>
+                  <h3 className="text-lg font-display font-bold text-zinc-100">Install {appName}</h3>
                   <p className="text-[11px] text-zinc-400">Launch full-screen like a mobile app</p>
                 </div>
               </div>
@@ -83,12 +92,12 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                   <span>button in Safari.</span>
                 </p>
                 <p>2. Scroll down and tap <strong>Add to Home Screen</strong>.</p>
-                <p>3. Tap <strong>Add</strong> to install the app icon.</p>
+                <p>3. Tap <strong>Add</strong> to install the {appName} icon.</p>
               </div>
             ) : (
               <div className="space-y-2.5 text-xs text-zinc-300 bg-[#09090B] border border-zinc-800 rounded-xl p-3.5 leading-relaxed">
                 <p className="font-semibold text-[#A3FF12]">On Android / Chrome:</p>
-                <p>1. Open the published website link directly in <strong>Google Chrome</strong> (not inside an in-app preview).</p>
+                <p>1. Open this exact link directly in <strong>Google Chrome</strong>.</p>
                 <p>2. Tap the <strong>⋮ (3 dots)</strong> menu at the top right.</p>
                 <p>3. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
               </div>
