@@ -95,6 +95,17 @@ service cloud.firestore {
         && d.grantedBy is string && d.grantedBy.size() <= 128;
     }
 
+    function isValidAdminPanelLock(d) {
+      return d.keys().hasAll(['passwordHash', 'salt', 'iterations', 'enabled', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['passwordHash', 'salt', 'iterations', 'enabled', 'updatedBy', 'updatedAt'])
+        && d.passwordHash is string && d.passwordHash.size() == 64 && d.passwordHash.matches('^[a-f0-9]+$')
+        && d.salt is string && d.salt.size() >= 16 && d.salt.size() <= 64 && d.salt.matches('^[a-f0-9]+$')
+        && d.iterations is number && d.iterations >= 100000 && d.iterations <= 500000
+        && d.enabled is bool
+        && d.updatedBy is string && d.updatedBy.size() <= 160
+        && isTimestampOrString(d.updatedAt);
+    }
+
     function isValidTournament(d) {
       return d.keys().hasAll(['title', 'mode', 'mapName', 'entryType', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'status', 'matchStartAt', 'registrationCloseAt', 'roomRevealAt', 'bannerUrl', 'rules', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
         && d.keys().hasOnly(['title', 'mode', 'matchType', 'mapName', 'entryType', 'entryFee', 'prizePool', 'firstPrize', 'secondPrize', 'thirdPrize', 'perKillReward', 'maxSlots', 'filledSlots', 'status', 'matchStartAt', 'registrationCloseAt', 'roomRevealAt', 'bannerUrl', 'rules', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
@@ -741,6 +752,14 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(configId) && isValidPlatformConfig(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // Admin Panel Password Lock (Admin-only salted PBKDF2 hash — never readable by players)
+    match /admin_security/{docId} {
+      allow get, list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(docId) && isValidAdminPanelLock(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(docId);
     }
   }
 }

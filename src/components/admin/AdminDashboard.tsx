@@ -88,6 +88,7 @@ import { AdminBroadcastPanel } from './AdminBroadcastPanel';
 import { AdminTeamPanel } from './AdminTeamPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { AdminPasswordSettingsCard } from './AdminPasswordGate';
 import {
   getPhoneNotificationPermission,
   playAlertChime,
@@ -100,6 +101,7 @@ interface AdminDashboardProps {
   config: PlatformConfig;
   aiConfigured: boolean | null;
   onExit: () => void;
+  onLock?: () => void;
   onPlatformRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }
@@ -124,6 +126,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   config,
   aiConfigured,
   onExit,
+  onLock,
   onPlatformRefresh,
   onNotify,
 }) => {
@@ -864,6 +867,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Copy className="w-3.5 h-3.5" />
                 Copy Link
               </button>
+              {onLock && (
+                <button
+                  type="button"
+                  onClick={onLock}
+                  className="h-9 px-3 rounded-xl bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer"
+                  title="Lock Admin Panel immediately"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Lock
+                </button>
+              )}
             </div>
           </div>
           <div className="space-y-2">
@@ -2006,6 +2020,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               Save Configuration
             </button>
           </form>
+        )}
+
+        {section === 'settings' && (
+          <AdminPasswordSettingsCard onNotify={onNotify} />
         )}
 
         {section === 'admins' && (

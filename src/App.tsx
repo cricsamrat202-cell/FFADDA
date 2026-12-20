@@ -111,6 +111,9 @@ const LegalComplianceView = lazyWithRetry(() =>
 const AdminDashboard = lazyWithRetry(() =>
   import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
 );
+const AdminPasswordGate = lazyWithRetry(() =>
+  import('./components/admin/AdminPasswordGate').then((m) => ({ default: m.AdminPasswordGate }))
+);
 
 const ViewFallback = () => (
   <div className="min-h-[240px] flex items-center justify-center text-xs text-zinc-400">
@@ -171,6 +174,7 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<PlayerTab>('home');
   const [subView, setSubView] = useState<SubView>(() => (isAdminUrl() ? 'admin' : null));
   const [adminCheckDone, setAdminCheckDone] = useState(false);
+  const [adminUnlockedUid, setAdminUnlockedUid] = useState<string | null>(null);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'signin' | 'signup'>('signin');
@@ -510,6 +514,7 @@ function AppContent() {
   }, [subView]);
 
   const exitAdminRoute = () => {
+    setAdminUnlockedUid(null);
     setSubView(null);
     if (typeof window !== 'undefined' && isAdminUrl()) {
       window.history.pushState({}, '', '/');
@@ -594,6 +599,25 @@ function AppContent() {
         </div>
       );
     }
+    if (adminUnlockedUid !== fbUser.uid) {
+      return (
+        <ErrorBoundary resetKey={`admin_lock_${fbUser.uid}`}>
+          <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+          <Suspense fallback={<div className="min-h-screen bg-[#09090B] flex items-center justify-center text-sm text-zinc-400">Loading Security Gate...</div>}>
+            <AdminPasswordGate
+              adminEmail={fbUser.email || ''}
+              onUnlocked={() => setAdminUnlockedUid(fbUser.uid)}
+              onExit={exitAdminRoute}
+              onSignOut={() => {
+                setAdminUnlockedUid(null);
+                void signOut(auth);
+              }}
+              onNotify={notify}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    }
     return (
       <ErrorBoundary resetKey={`admin_${fbUser.uid}`}>
         <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
@@ -602,6 +626,10 @@ function AppContent() {
             config={config}
             aiConfigured={aiConfigured}
             onExit={exitAdminRoute}
+            onLock={() => {
+              setAdminUnlockedUid(null);
+              notify('Admin Panel locked.', 'info');
+            }}
             onPlatformRefresh={() => refreshPublic(true)}
             onNotify={notify}
           />
