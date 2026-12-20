@@ -24,6 +24,35 @@ import { SIGNUP_BONUS_AMOUNT } from '../lib/constants';
 import { useLanguage } from '../lib/i18n';
 
 export const PENDING_SIGNUP_KEY = 'ff_adda_pending_signup';
+const LOGIN_RATE_KEY = 'ff_adda_login_rate';
+const MAX_LOGIN_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_SECONDS = 120;
+
+function readLoginRateState(): { attempts: number; lockUntil: number } {
+  try {
+    const raw = window.localStorage.getItem(LOGIN_RATE_KEY);
+    if (!raw) return { attempts: 0, lockUntil: 0 };
+    const parsed = JSON.parse(raw) as { attempts?: number; lockUntil?: number };
+    return {
+      attempts: Number(parsed.attempts) || 0,
+      lockUntil: Number(parsed.lockUntil) || 0,
+    };
+  } catch {
+    return { attempts: 0, lockUntil: 0 };
+  }
+}
+
+function writeLoginRateState(attempts: number, lockUntil: number): void {
+  try {
+    if (attempts <= 0 && lockUntil <= 0) {
+      window.localStorage.removeItem(LOGIN_RATE_KEY);
+    } else {
+      window.localStorage.setItem(LOGIN_RATE_KEY, JSON.stringify({ attempts, lockUntil }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AuthModalProps {
   open: boolean;
@@ -54,11 +83,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [resendCooldown, setResendCooldown] = useState(0);
+  const [loginAttempts, setLoginAttempts] = useState(() => readLoginRateState().attempts);
+  const [loginCooldown, setLoginCooldown] = useState(() => {
+    const left = Math.ceil((readLoginRateState().lockUntil - Date.now()) / 1000);
+    return left > 0 ? left : 0;
+  });
 
   useEffect(() => {
     if (open) {
       setMode(initialMode);
       setErrorMsg('');
+      const st = readLoginRateState();
+      setLoginAttempts(st.attempts);
+      const left = Math.ceil((st.lockUntil - Date.now()) / 1000);
+      setLoginCooldown(left > 0 ? left : 0);
     } else {
       setErrorMsg('');
       setResendCooldown(0);
@@ -72,6 +110,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [resendCooldown]);
+
+  useEffect(() => {
+    if (loginCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      const left = Math.ceil((readLoginRateState().lockUntil - Date.now()) / 1000);
+      if (left <= 0) {
+        setLoginCooldown(0);
+        setLoginAttempts(0);
+        writeLoginRateState(0, 0);
+      } else {
+        setLoginCooldown(left);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [loginCooldown]);
 
   if (!open) return null;
 
@@ -172,6 +225,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'signin' && loginCooldown > 0) {
+      setErrorMsg(`Too many failed attempts. Please wait ${loginCooldown}s before trying again.`);
+      return;
+    }
     setBusy(true);
     setErrorMsg('');
     try {
@@ -210,6 +267,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setMode('verify-email');
       } else {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        setLoginAttempts(0);
+        setLoginCooldown(0);
+        writeLoginRateState(0, 0);
         onAuthSuccess?.();
         if (!cred.user.emailVerified) {
           onNotify('Signed in! Please verify your email address from your inbox.', 'info');
@@ -221,14 +281,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       }
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Authentication failed.';
-      if (raw.includes('operation-not-allowed')) {
+      if (raw.includes('too-many-requests')) {
+        const lockUntil = Date.now() + LOGIN_LOCKOUT_SECONDS * 1000;
+        writeLoginRateState(0, lockUntil);
+        setLoginAttempts(0);
+        setLoginCooldown(LOGIN_LOCKOUT_SECONDS);
+        setErrorMsg(`Too many login attempts. Account sign-in paused for ${LOGIN_LOCKOUT_SECONDS}s.`);
+      } else if (raw.includes('operation-not-allowed')) {
         setErrorMsg(
           'Email/Password login is currently turned off. Please try again later or sign in from the Sign In tab.'
         );
       } else if (raw.includes('email-already-in-use')) {
         setErrorMsg('This email is already registered. Switch to Sign In above.');
       } else if (raw.includes('invalid-credential') || raw.includes('wrong-password')) {
-        setErrorMsg('Wrong email or password. Please check and try again.');
+        if (mode === 'signin') {
+          const next = loginAttempts + 1;
+          if (next >= MAX_LOGIN_ATTEMPTS) {
+            const lockUntil = Date.now() + LOGIN_LOCKOUT_SECONDS * 1000;
+            writeLoginRateState(0, lockUntil);
+            setLoginAttempts(0);
+            setLoginCooldown(LOGIN_LOCKOUT_SECONDS);
+            setErrorMsg(`Too many wrong passwords. Login locked for ${LOGIN_LOCKOUT_SECONDS}s.`);
+          } else {
+            writeLoginRateState(next, 0);
+            setLoginAttempts(next);
+            setErrorMsg(`Wrong email or password. ${MAX_LOGIN_ATTEMPTS - next} attempt(s) left before cooldown.`);
+          }
+        } else {
+          setErrorMsg('Wrong email or password. Please check and try again.');
+        }
       } else if (raw.includes('weak-password')) {
         setErrorMsg('Password must be at least 6 characters.');
       } else {
@@ -509,13 +590,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || (mode === 'signin' && loginCooldown > 0)}
                 className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {busy
                   ? t('auth_please_wait')
                   : mode === 'signin'
-                    ? t('sign_in')
+                    ? loginCooldown > 0
+                      ? `Locked (${loginCooldown}s)`
+                      : t('sign_in')
                     : mode === 'signup'
                       ? signupBonusAmount > 0
                         ? `${t('auth_create_btn')} (+₹${signupBonusAmount})`

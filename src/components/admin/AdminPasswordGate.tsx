@@ -16,7 +16,34 @@ interface AdminPasswordGateProps {
 }
 
 const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_SECONDS = 60;
+const LOCKOUT_SECONDS = 120;
+const ADMIN_LOCK_RATE_KEY = 'ffadda_admin_lock_rate';
+
+function readAdminRateState(): { attempts: number; lockUntil: number } {
+  try {
+    const raw = window.localStorage.getItem(ADMIN_LOCK_RATE_KEY);
+    if (!raw) return { attempts: 0, lockUntil: 0 };
+    const parsed = JSON.parse(raw) as { attempts?: number; lockUntil?: number };
+    return {
+      attempts: Number(parsed.attempts) || 0,
+      lockUntil: Number(parsed.lockUntil) || 0,
+    };
+  } catch {
+    return { attempts: 0, lockUntil: 0 };
+  }
+}
+
+function writeAdminRateState(attempts: number, lockUntil: number): void {
+  try {
+    if (attempts <= 0 && lockUntil <= 0) {
+      window.localStorage.removeItem(ADMIN_LOCK_RATE_KEY);
+    } else {
+      window.localStorage.setItem(ADMIN_LOCK_RATE_KEY, JSON.stringify({ attempts, lockUntil }));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export const AdminPasswordGate: React.FC<AdminPasswordGateProps> = ({
   adminEmail,
@@ -35,8 +62,11 @@ export const AdminPasswordGate: React.FC<AdminPasswordGateProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
-  const [attempts, setAttempts] = useState(0);
-  const [cooldownLeft, setCooldownLeft] = useState(0);
+  const [attempts, setAttempts] = useState(() => readAdminRateState().attempts);
+  const [cooldownLeft, setCooldownLeft] = useState(() => {
+    const left = Math.ceil((readAdminRateState().lockUntil - Date.now()) / 1000);
+    return left > 0 ? left : 0;
+  });
 
   const fetchLock = async () => {
     setLoading(true);
@@ -60,7 +90,14 @@ export const AdminPasswordGate: React.FC<AdminPasswordGateProps> = ({
   useEffect(() => {
     if (cooldownLeft <= 0) return;
     const timer = window.setInterval(() => {
-      setCooldownLeft((prev) => (prev <= 1 ? 0 : prev - 1));
+      const left = Math.ceil((readAdminRateState().lockUntil - Date.now()) / 1000);
+      if (left <= 0) {
+        setCooldownLeft(0);
+        setAttempts(0);
+        writeAdminRateState(0, 0);
+      } else {
+        setCooldownLeft(left);
+      }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [cooldownLeft]);
@@ -105,17 +142,22 @@ export const AdminPasswordGate: React.FC<AdminPasswordGateProps> = ({
       if (ok) {
         setPassword('');
         setAttempts(0);
+        setCooldownLeft(0);
+        writeAdminRateState(0, 0);
         onUnlocked();
         return;
       }
       const nextAttempts = attempts + 1;
-      setAttempts(nextAttempts);
       setPassword('');
       if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
+        const lockUntil = Date.now() + LOCKOUT_SECONDS * 1000;
+        writeAdminRateState(0, lockUntil);
         setCooldownLeft(LOCKOUT_SECONDS);
         setAttempts(0);
         setErrorMsg(`Too many wrong attempts. Try again in ${LOCKOUT_SECONDS}s.`);
       } else {
+        writeAdminRateState(nextAttempts, 0);
+        setAttempts(nextAttempts);
         setErrorMsg(
           `Incorrect password. ${MAX_FAILED_ATTEMPTS - nextAttempts} attempt(s) left.`
         );
