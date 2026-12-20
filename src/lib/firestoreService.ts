@@ -22,6 +22,8 @@ import {
   DEFAULT_REFERRAL_REWARD,
   DEFAULT_UPI_ID,
   DEFAULT_UPI_PAYEE,
+  DEFAULT_UPI_QR_URL,
+  LEGACY_UPI_IDS,
   DEFAULT_WHATSAPP_MESSAGE,
   DEFAULT_WHATSAPP_NUMBER,
   REFERRAL_MIN_DEPOSIT,
@@ -934,7 +936,7 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
   const rawQr = String(config.customQrUrl || '').trim();
   const isValidQr =
     rawQr === '' ||
-    (rawQr.length <= 500 && rawQr.startsWith('https://')) ||
+    (rawQr.length <= 500 && (rawQr.startsWith('https://') || rawQr.startsWith('/assets/'))) ||
     (rawQr.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(rawQr));
   if (!isValidQr) {
     throw new Error('Invalid QR image format. Please re-upload a JPG, PNG, or WebP QR image.');
@@ -960,7 +962,13 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
     updatedAt: serverTimestamp(),
   };
   if (config.complianceChecks && typeof config.complianceChecks === 'object') {
-    payload.complianceChecks = config.complianceChecks;
+    payload.complianceChecks = {
+      indianStateLawsVerified: Boolean(config.complianceChecks.indianStateLawsVerified),
+      age18PolicyAccepted: Boolean(config.complianceChecks.age18PolicyAccepted),
+      paymentGatewayApproved: Boolean(config.complianceChecks.paymentGatewayApproved),
+      garenaRulesVerified: Boolean(config.complianceChecks.garenaRulesVerified),
+      legalDocsPublished: Boolean(config.complianceChecks.legalDocsPublished),
+    };
   }
   if (typeof config.aiModeLabel === 'string' && config.aiModeLabel.trim()) {
     payload.aiModeLabel = config.aiModeLabel.trim().slice(0, 60);
@@ -990,8 +998,15 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
   } catch (err) {
     console.error('savePlatformConfig failed:', err);
     const raw = err instanceof Error ? err.message : String(err);
-    if (/permission-denied|Missing or insufficient permissions/i.test(raw)) {
-      throw new Error('Save blocked by security rules. Please Sign Out and Sign In again as Owner, then retry.');
+    const code = (err as { code?: string })?.code || '';
+    if (/permission-denied|Missing or insufficient permissions/i.test(`${code} ${raw}`)) {
+      // Check if only the custom QR payload is triggering a rejection
+      const qrHint = rawQr.startsWith('data:image/')
+        ? ` (QR size: ${Math.round(rawQr.length / 1024)}KB)`
+        : '';
+      throw new Error(
+        `Save blocked by security rules${qrHint}. Please refresh the page, Sign Out and Sign In as Owner (${BOOTSTRAPPED_ADMIN_EMAIL}), then try again.`
+      );
     }
     if (/exceeds the maximum allowed size|too large/i.test(raw)) {
       throw new Error('QR image is too large to save. Please crop it or upload a smaller image.');
@@ -1249,7 +1264,7 @@ export async function seedDemoCatalog(): Promise<void> {
     cashPrizesEnabled: true,
     upiId: DEFAULT_UPI_ID,
     upiPayeeName: DEFAULT_UPI_PAYEE,
-    customQrUrl: '',
+    customQrUrl: DEFAULT_UPI_QR_URL,
     minDeposit: 10,
     maxDeposit: 50000,
     minWithdrawal: 50,
@@ -1362,9 +1377,17 @@ export async function loadPlatformConfig(forceRefresh = false): Promise<Platform
           !rawContact.startsWith('@') &&
           (digits === '918348270733' || digits === '917810945978' || digits === '7810945978'));
       const normalizedNumber = isLegacyPhone ? DEFAULT_WHATSAPP_NUMBER : rawContact;
+      const rawUpi = (data.upiId || '').trim();
+      const normalizedUpi =
+        !rawUpi || LEGACY_UPI_IDS.has(rawUpi.toLowerCase()) ? DEFAULT_UPI_ID : rawUpi;
+      const rawQr = (data.customQrUrl || '').trim();
+      const normalizedQr =
+        !rawQr || LEGACY_UPI_IDS.has(rawUpi.toLowerCase()) ? DEFAULT_UPI_QR_URL : rawQr;
       const cfg: PlatformConfig = {
         ...data,
         whatsappNumber: normalizedNumber,
+        upiId: normalizedUpi,
+        customQrUrl: normalizedQr,
         signupBonusEnabled: data.signupBonusEnabled ?? true,
         signupBonusAmount:
           typeof data.signupBonusAmount === 'number' && Number.isFinite(data.signupBonusAmount)
@@ -1388,7 +1411,7 @@ export async function loadPlatformConfig(forceRefresh = false): Promise<Platform
     cashPrizesEnabled: true,
     upiId: DEFAULT_UPI_ID,
     upiPayeeName: DEFAULT_UPI_PAYEE,
-    customQrUrl: '',
+    customQrUrl: DEFAULT_UPI_QR_URL,
     minDeposit: 10,
     maxDeposit: 50000,
     minWithdrawal: 50,

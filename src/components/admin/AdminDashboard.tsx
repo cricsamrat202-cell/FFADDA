@@ -1571,7 +1571,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     required
                     value={cfgDraft.upiId ?? DEFAULT_UPI_ID}
                     onChange={(e) => setCfgDraft({ ...cfgDraft, upiId: e.target.value })}
-                    placeholder="cricsamrat202@okaxis"
+                    placeholder="cricsamrat202-5@okicici"
                     className="w-full h-10 px-3 rounded-xl bg-[#111115] border border-zinc-800 font-mono text-sm text-zinc-100"
                   />
                 </label>

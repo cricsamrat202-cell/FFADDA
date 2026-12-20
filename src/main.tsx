@@ -33,28 +33,35 @@ if (typeof window !== 'undefined') {
   });
 }
 
-try {
-  registerSW({
-    immediate: true,
-    onRegisteredSW(_swUrl, registration) {
-      if (!registration) return;
-      let lastSwCheck = Date.now();
-      const checkForUpdate = () => {
-        if (document.visibilityState !== 'visible') return;
-        const now = Date.now();
-        if (now - lastSwCheck < 5 * 60_000) return;
-        lastSwCheck = now;
-        void registration.update().catch(() => {});
-      };
-      document.addEventListener('visibilitychange', checkForUpdate);
-      window.addEventListener('online', checkForUpdate);
-    },
-    onRegisterError: () => {
-      // Ignore SW registration failures in restricted webviews
-    },
-  });
-} catch {
-  // Non-fatal
+if (import.meta.env.PROD) {
+  try {
+    registerSW({
+      immediate: true,
+      onRegisteredSW(_swUrl, registration) {
+        if (!registration) return;
+        let lastSwCheck = Date.now();
+        const checkForUpdate = () => {
+          if (document.visibilityState !== 'visible') return;
+          const now = Date.now();
+          if (now - lastSwCheck < 5 * 60_000) return;
+          lastSwCheck = now;
+          void registration.update().catch(() => {});
+        };
+        document.addEventListener('visibilitychange', checkForUpdate);
+        window.addEventListener('online', checkForUpdate);
+      },
+      onRegisterError: () => {
+        // Ignore SW registration failures in restricted webviews
+      },
+    });
+  } catch {
+    // Non-fatal
+  }
+} else if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker
+    .getRegistrations()
+    .then((regs) => Promise.allSettled(regs.map((r) => r.unregister())))
+    .catch(() => {});
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

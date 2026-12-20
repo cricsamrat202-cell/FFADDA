@@ -21,7 +21,7 @@ service cloud.firestore {
     function isVerified() { return isSignedIn() && request.auth.token.email_verified == true; }
     function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'cricsamrat202@gmail.com';
+      return isVerified() && request.auth.token.email.lower() == 'cricsamrat202@gmail.com';
     }
     function isAdmin() {
       return isBootstrappedAdmin() || (
@@ -36,7 +36,7 @@ service cloud.firestore {
     function isSafeProofImage(val) {
       return val is string && (
         val == ''
-        || (val.size() <= 500 && val.matches('^https://.*'))
+        || (val.size() <= 500 && (val.matches('^https://.*') || val.matches('^/assets/.*')))
         || (
           val.size() <= 450000
           && (

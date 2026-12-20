@@ -11,7 +11,9 @@ export const ASSETS = {
   defaultAvatar: '/src/assets/images/avatar_pro_player_1797613730977.jpg',
 };
 
-export const DEFAULT_UPI_ID = 'cricsamrat202@okaxis';
+export const DEFAULT_UPI_ID = 'cricsamrat202-5@okicici';
+export const LEGACY_UPI_IDS = new Set(['cricsamrat202@okaxis']);
+export const DEFAULT_UPI_QR_URL = '/assets/upi-qr-ffadda.jpg';
 export const DEFAULT_UPI_PAYEE = 'FF ADDA';
 export const DEFAULT_DEPOSIT_NOTE =
   'Scan the QR or pay to the UPI ID below, then enter your 12-digit UTR number and upload the payment screenshot.';

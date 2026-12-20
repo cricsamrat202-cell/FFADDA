@@ -394,16 +394,16 @@ export const WalletView: React.FC<WalletViewProps> = ({
 
             {/* Scannable QR Frame */}
             <div className="flex flex-col items-center gap-3 p-4 rounded-2xl bg-[#09090B] border border-zinc-800">
-              <div className="w-56 h-56 rounded-2xl bg-white p-3 flex items-center justify-center shadow-lg shadow-orange-500/10">
+              <div className="w-60 sm:w-64 rounded-2xl bg-white p-2.5 flex items-center justify-center shadow-lg shadow-orange-500/10">
                 {activeQrSrc ? (
                   <img
                     src={activeQrSrc}
                     alt={`UPI QR code for ${upiId}`}
-                    className="w-full h-full object-contain rounded-lg"
+                    className="w-full max-h-80 object-contain rounded-xl"
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="text-xs text-zinc-500 text-center">Generating QR code...</div>
+                  <div className="text-xs text-zinc-500 text-center py-20">Generating QR code...</div>
                 )}
               </div>
               <div className="text-center space-y-0.5">
