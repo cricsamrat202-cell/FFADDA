@@ -43,6 +43,7 @@ import type {
   SecurityScanReport,
   SupportRequest,
   Tournament,
+  TournamentMatchType,
   TournamentMode,
   TournamentRegistration,
   TournamentStatus,
@@ -132,6 +133,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Tournament create form
   const [tTitle, setTTitle] = useState('');
+  const [tMatchType, setTMatchType] = useState<TournamentMatchType>('Full Map');
   const [tMode, setTMode] = useState<TournamentMode>('Squad');
   const [tMap, setTMap] = useState('Bermuda');
   const [tPrize, setTPrize] = useState('5000');
@@ -318,9 +320,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const start = new Date(startMs).toISOString();
       const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
       const banner =
-        tMode === 'Solo' ? ASSETS.soloBanner : tMode === 'Duo' ? ASSETS.duoBanner : ASSETS.squadBanner;
+        tMatchType === 'Clash Squad'
+          ? ASSETS.duoBanner
+          : tMode === 'Solo'
+            ? ASSETS.soloBanner
+            : tMode === 'Duo'
+              ? ASSETS.duoBanner
+              : ASSETS.squadBanner;
       await setDoc(doc(db, 'tournaments', id), {
         title: tTitle.trim().slice(0, 100),
+        matchType: tMatchType,
         mode: tMode,
         mapName: tMap.trim().slice(0, 40) || 'Bermuda',
         entryType,
@@ -343,7 +352,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      await logAudit('tournament_action', 'Created Tournament', id, `Created ${tMode} tournament "${tTitle}" starting ${formatMatchTime(start)}.`);
+      await logAudit('tournament_action', 'Created Tournament', id, `Created ${tMatchType} (${tMode}) tournament "${tTitle}" starting ${formatMatchTime(start)}.`);
       setTTitle('');
       await Promise.all([refresh(), onPlatformRefresh()]);
       onNotify(`Tournament created! Starts: ${formatMatchTime(start)}`, 'success');
@@ -374,9 +383,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const startMs = Number.isNaN(parsedStart.getTime()) ? Date.now() + 2 * 3_600_000 : parsedStart.getTime();
       const startIso = new Date(startMs).toISOString();
       const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
+      const editMatchType: TournamentMatchType =
+        editingTournament.matchType || ((editingTournament.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map');
+      const editMode: TournamentMode =
+        editingTournament.mode === 'Solo' || editingTournament.mode === 'Duo' || editingTournament.mode === 'Squad'
+          ? editingTournament.mode
+          : 'Squad';
       await updateDoc(doc(db, 'tournaments', editingTournament.id), {
         title: (editingTournament.title || 'Tournament').trim().slice(0, 100),
-        mode: editingTournament.mode,
+        matchType: editMatchType,
+        mode: editMode,
         mapName: (editingTournament.mapName || 'Bermuda').trim().slice(0, 40),
         entryType: fee > 0 ? 'Paid' : 'Free',
         entryFee: fee,
@@ -899,7 +915,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <h3 className="text-lg font-display font-bold text-zinc-100">Create Tournament</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <input required placeholder="Tournament Title" value={tTitle} onChange={(e) => setTTitle(e.target.value)} className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-sm text-zinc-100" />
-                <select value={tMode} onChange={(e) => setTMode(e.target.value as TournamentMode)} className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-sm text-zinc-100">
+                <select aria-label="Match Type" value={tMatchType} onChange={(e) => setTMatchType(e.target.value as TournamentMatchType)} className="h-10 px-3 rounded-xl bg-[#09090B] border border-amber-500/40 text-sm text-amber-200">
+                  <option value="Full Map">Full Map</option>
+                  <option value="Clash Squad">Clash Squad</option>
+                </select>
+                <select aria-label="Team Mode" value={tMode} onChange={(e) => setTMode(e.target.value as TournamentMode)} className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-sm text-zinc-100">
                   <option value="Solo">Solo</option>
                   <option value="Duo">Duo</option>
                   <option value="Squad">Squad</option>
@@ -1011,7 +1031,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {t.title}
                     </p>
                     <p className="text-xs text-zinc-400 tabular-nums">
-                      {t.mode} · {t.mapName} · {t.status} · {t.filledSlots}/{t.maxSlots} slots · Entry {formatCurrency(t.entryFee)} · Prize {formatCurrency(t.prizePool)}
+                      <span className="text-amber-300 font-medium">{t.matchType || ((t.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map')}</span> · {t.mode === 'Solo' || t.mode === 'Duo' || t.mode === 'Squad' ? t.mode : 'Squad'} · {t.mapName} · {t.status} · {t.filledSlots}/{t.maxSlots} slots · Entry {formatCurrency(t.entryFee)} · Prize {formatCurrency(t.prizePool)}
                     </p>
                     {((t.firstPrize ?? 0) > 0 || (t.secondPrize ?? 0) > 0 || (t.thirdPrize ?? 0) > 0) && (
                       <p className="text-[11px] text-orange-300 font-mono tabular-nums mt-0.5">
@@ -1063,7 +1083,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditingTournament(t)}
+                      onClick={() =>
+                        setEditingTournament({
+                          ...t,
+                          matchType: t.matchType || ((t.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map'),
+                          mode: t.mode === 'Solo' || t.mode === 'Duo' || t.mode === 'Squad' ? t.mode : 'Squad',
+                        })
+                      }
                       className="h-8 px-2.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
                     >
                       <Edit3 className="w-3.5 h-3.5" />
@@ -1801,12 +1827,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <input required value={editingTournament.title} onChange={(e) => setEditingTournament({ ...editingTournament, title: e.target.value })} className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-sm text-zinc-100" />
             <div className="grid grid-cols-2 gap-3">
-              <select value={editingTournament.mode} onChange={(e) => setEditingTournament({ ...editingTournament, mode: e.target.value as TournamentMode })} className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100">
-                <option value="Solo">Solo</option>
-                <option value="Duo">Duo</option>
-                <option value="Squad">Squad</option>
-              </select>
-              <input value={editingTournament.mapName} onChange={(e) => setEditingTournament({ ...editingTournament, mapName: e.target.value })} placeholder="Map" className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100" />
+              <label className="space-y-1">
+                <span className="text-[10px] font-semibold text-amber-300">Match Type</span>
+                <select value={editingTournament.matchType || 'Full Map'} onChange={(e) => setEditingTournament({ ...editingTournament, matchType: e.target.value as TournamentMatchType })} className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-amber-500/40 text-xs text-amber-200">
+                  <option value="Full Map">Full Map</option>
+                  <option value="Clash Squad">Clash Squad</option>
+                </select>
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] font-semibold text-zinc-400">Team Mode</span>
+                <select value={editingTournament.mode} onChange={(e) => setEditingTournament({ ...editingTournament, mode: e.target.value as TournamentMode })} className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100">
+                  <option value="Solo">Solo</option>
+                  <option value="Duo">Duo</option>
+                  <option value="Squad">Squad</option>
+                </select>
+              </label>
+              <input value={editingTournament.mapName} onChange={(e) => setEditingTournament({ ...editingTournament, mapName: e.target.value })} placeholder="Map" className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs text-zinc-100 col-span-2" />
               <input type="number" min="0" value={editingTournament.prizePool} onChange={(e) => setEditingTournament({ ...editingTournament, prizePool: Number(e.target.value) })} placeholder="Prize Pool" className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs font-mono text-zinc-100" />
               <input type="number" min="0" value={editingTournament.entryFee} onChange={(e) => setEditingTournament({ ...editingTournament, entryFee: Number(e.target.value) })} placeholder="Entry Fee" className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs font-mono text-zinc-100" />
               <input type="number" min="0" value={editingTournament.perKillReward} onChange={(e) => setEditingTournament({ ...editingTournament, perKillReward: Number(e.target.value) })} placeholder="Per Kill" className="h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 text-xs font-mono text-zinc-100" />

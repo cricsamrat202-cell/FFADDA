@@ -22,6 +22,12 @@ export const TournamentCard: React.FC<TournamentCardProps> = React.memo(({
     Math.round((tournament.filledSlots / Math.max(1, tournament.maxSlots)) * 100)
   );
   const available = Math.max(0, tournament.maxSlots - tournament.filledSlots);
+  const matchType =
+    tournament.matchType || ((tournament.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map');
+  const teamMode =
+    tournament.mode === 'Solo' || tournament.mode === 'Duo' || tournament.mode === 'Squad'
+      ? tournament.mode
+      : 'Squad';
 
   return (
     <article
@@ -38,7 +44,9 @@ export const TournamentCard: React.FC<TournamentCardProps> = React.memo(({
         <div className="absolute inset-0 bg-gradient-to-t from-[#111115] via-black/30 to-transparent" />
         <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
           <div className="text-[11px] font-medium text-zinc-200 tracking-wide">
-            <span>{tournament.mode}</span>
+            <span className="text-amber-300 font-semibold">{matchType}</span>
+            <span className="mx-1.5 text-zinc-500">·</span>
+            <span>{teamMode}</span>
             <span className="mx-1.5 text-zinc-500">·</span>
             <span>{tournament.mapName}</span>
             <span className="mx-1.5 text-zinc-500">·</span>

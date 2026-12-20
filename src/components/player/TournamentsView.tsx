@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
-import type { Tournament, TournamentMode, TournamentStatus } from '../../types';
+import type { Tournament, TournamentMatchType, TournamentMode, TournamentStatus } from '../../types';
 import { TournamentCard } from './TournamentCard';
 
 interface TournamentsViewProps {
@@ -17,6 +17,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
   onSelectTournament,
 }) => {
   const [search, setSearch] = useState('');
+  const [matchType, setMatchType] = useState<'All' | TournamentMatchType>('All');
   const [mode, setMode] = useState<'All' | TournamentMode>('All');
   const [status, setStatus] = useState<'All' | TournamentStatus>('All');
   const [entryFilter, setEntryFilter] = useState<'All' | 'Free' | 'Paid'>('All');
@@ -24,13 +25,18 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tournaments.filter((t) => {
-      if (mode !== 'All' && t.mode !== mode) return false;
+      const resolvedMatchType: TournamentMatchType =
+        t.matchType || ((t.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map');
+      const resolvedMode: TournamentMode =
+        t.mode === 'Solo' || t.mode === 'Duo' || t.mode === 'Squad' ? t.mode : 'Squad';
+      if (matchType !== 'All' && resolvedMatchType !== matchType) return false;
+      if (mode !== 'All' && resolvedMode !== mode) return false;
       if (status !== 'All' && t.status !== status) return false;
       if (entryFilter !== 'All' && t.entryType !== entryFilter) return false;
       if (q && !t.title.toLowerCase().includes(q) && !t.mapName.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [tournaments, search, mode, status, entryFilter]);
+  }, [tournaments, search, matchType, mode, status, entryFilter]);
 
   return (
     <div className="space-y-6">
@@ -40,7 +46,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
             Tournaments
           </h1>
           <p className="text-xs text-zinc-400">
-            Browse Solo, Duo, and Squad Free Fire lobbies. Duplicate entries are automatically blocked.
+            Filter by Match Type (Full Map / Clash Squad) and Team Mode (Solo / Duo / Squad).
           </p>
         </div>
 
@@ -56,21 +62,46 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#111115] border border-zinc-800 rounded-xl">
-          {(['All', 'Solo', 'Duo', 'Squad'] as const).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => setMode(m)}
-              className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                mode === m ? 'bg-orange-500 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
-              }`}
-            >
-              {m}
-            </button>
-          ))}
+      <div className="space-y-2.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wide">Match Type</span>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#111115] border border-zinc-800 rounded-xl">
+              {(['All', 'Full Map', 'Clash Squad'] as const).map((mt) => (
+                <button
+                  key={mt}
+                  type="button"
+                  onClick={() => setMatchType(mt)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    matchType === mt ? 'bg-amber-400 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {mt}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wide">Team Mode</span>
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#111115] border border-zinc-800 rounded-xl">
+              {(['All', 'Solo', 'Duo', 'Squad'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setMode(m)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    mode === m ? 'bg-orange-500 text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-3">
 
         <div className="flex items-center gap-1 p-1 bg-[#111115] border border-zinc-800 rounded-xl">
           {(['All', 'Upcoming', 'Live', 'Completed'] as const).map((s) => (
@@ -101,6 +132,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
             </button>
           ))}
         </div>
+        </div>
       </div>
 
       {filtered.length === 0 ? (
@@ -110,6 +142,7 @@ export const TournamentsView: React.FC<TournamentsViewProps> = ({
             type="button"
             onClick={() => {
               setSearch('');
+              setMatchType('All');
               setMode('All');
               setStatus('All');
               setEntryFilter('All');

@@ -55,6 +55,12 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
   if (!tournament) return null;
 
   const available = Math.max(0, tournament.maxSlots - tournament.filledSlots);
+  const matchType =
+    tournament.matchType || ((tournament.mode as string) === 'Clash Squad' ? 'Clash Squad' : 'Full Map');
+  const teamMode =
+    tournament.mode === 'Solo' || tournament.mode === 'Duo' || tournament.mode === 'Squad'
+      ? tournament.mode
+      : 'Squad';
 
   const handleRegister = async () => {
     if (!profile || !wallet) {
@@ -120,7 +126,7 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
           </button>
           <div className="absolute bottom-3 left-5 right-5">
             <p className="text-xs text-zinc-300">
-              {tournament.mode} · {tournament.mapName} · {tournament.status}
+              <span className="text-amber-300 font-semibold">{matchType}</span> · {teamMode} · {tournament.mapName} · {tournament.status}
             </p>
             <h2 className="text-3xl font-display font-bold tracking-wide text-zinc-100 leading-tight mt-0.5">
               {tournament.title}
@@ -268,9 +274,9 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
 
           {!isRegistered && tournament.status === 'Upcoming' && available > 0 && (
             <div className="space-y-3 pt-1">
-              {(tournament.mode === 'Duo' || tournament.mode === 'Squad') && (
+              {teamMode !== 'Solo' && (
                 <label className="block space-y-1">
-                  <span className="text-xs text-zinc-400">{tournament.mode} Team Name (optional)</span>
+                  <span className="text-xs text-zinc-400">{teamMode} Team Name (optional)</span>
                   <input
                     type="text"
                     value={teamName}

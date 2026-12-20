@@ -1,6 +1,7 @@
 export type UserRole = 'player' | 'admin';
 export type AccountStatus = 'active' | 'suspended' | 'banned';
 export type TournamentMode = 'Solo' | 'Duo' | 'Squad';
+export type TournamentMatchType = 'Full Map' | 'Clash Squad';
 export type EntryType = 'Free' | 'Paid';
 export type TournamentStatus = 'Draft' | 'Upcoming' | 'Live' | 'Completed' | 'Cancelled';
 export type PaymentStatus =
@@ -64,6 +65,7 @@ export interface Tournament {
   id: string;
   title: string;
   mode: TournamentMode;
+  matchType?: TournamentMatchType;
   mapName: string;
   entryType: EntryType;
   entryFee: number;

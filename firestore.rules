@@ -97,9 +97,10 @@ service cloud.firestore {
 
     function isValidTournament(d) {
       return d.keys().hasAll(['title', 'mode', 'mapName', 'entryType', 'entryFee', 'prizePool', 'perKillReward', 'maxSlots', 'filledSlots', 'status', 'matchStartAt', 'registrationCloseAt', 'roomRevealAt', 'bannerUrl', 'rules', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['title', 'mode', 'mapName', 'entryType', 'entryFee', 'prizePool', 'firstPrize', 'secondPrize', 'thirdPrize', 'perKillReward', 'maxSlots', 'filledSlots', 'status', 'matchStartAt', 'registrationCloseAt', 'roomRevealAt', 'bannerUrl', 'rules', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['title', 'mode', 'matchType', 'mapName', 'entryType', 'entryFee', 'prizePool', 'firstPrize', 'secondPrize', 'thirdPrize', 'perKillReward', 'maxSlots', 'filledSlots', 'status', 'matchStartAt', 'registrationCloseAt', 'roomRevealAt', 'bannerUrl', 'rules', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
         && d.title is string && d.title.size() >= 3 && d.title.size() <= 100
-        && d.mode in ['Solo', 'Duo', 'Squad']
+        && d.mode in ['Solo', 'Duo', 'Squad', 'Clash Squad', 'Full Map']
+        && (!('matchType' in d) || d.matchType in ['Full Map', 'Clash Squad'])
         && d.mapName is string && d.mapName.size() >= 2 && d.mapName.size() <= 40
         && d.entryType in ['Free', 'Paid']
         && d.entryFee is number && d.entryFee >= 0 && d.entryFee <= 50000
@@ -127,7 +128,7 @@ service cloud.firestore {
         && d.keys().hasOnly(['tournamentId', 'tournamentTitle', 'mode', 'userId', 'ign', 'freeFireUid', 'teamName', 'entryFeePaid', 'slotNumber', 'status', 'registeredAt'])
         && d.tournamentId is string && isValidId(d.tournamentId)
         && d.tournamentTitle is string && d.tournamentTitle.size() <= 100
-        && d.mode in ['Solo', 'Duo', 'Squad']
+        && d.mode in ['Solo', 'Duo', 'Squad', 'Clash Squad', 'Full Map']
         && d.userId is string && isValidId(d.userId)
         && d.ign is string && d.ign.size() >= 1 && d.ign.size() <= 40
         && d.freeFireUid is string && d.freeFireUid.size() <= 20
