@@ -48,6 +48,7 @@ import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButto
 import { HomeView } from './components/player/HomeView';
 import { TournamentDetailModal } from './components/player/TournamentDetailModal';
 import { LanguageProvider, LanguageSelector, useLanguage } from './lib/i18n';
+import { ThemeSelector } from './lib/theme';
 import { isChunkLoadError, markAppHealthy, triggerChunkRecoveryReload } from './lib/recovery';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -726,6 +727,9 @@ function AppContent() {
           {/* Zone 3: Primary Action */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <LanguageSelector compact />
+            <div className="hidden sm:block">
+              <ThemeSelector compact />
+            </div>
             <PWAInstallButton compact />
             {isAdmin && (
               <button

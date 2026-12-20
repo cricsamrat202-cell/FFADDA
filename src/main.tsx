@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { markAppHealthy, triggerChunkRecoveryReload } from './lib/recovery';
+import { ThemeProvider } from './lib/theme';
 import './index.css';
 
 // Gracefully prevent transient network/SW/ResizeObserver noise from crashing the UI
@@ -64,4 +65,8 @@ if (import.meta.env.PROD) {
     .catch(() => {});
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <ThemeProvider>
+    <App />
+  </ThemeProvider>
+);

@@ -88,6 +88,7 @@ import { AdminBroadcastPanel } from './AdminBroadcastPanel';
 import { AdminTeamPanel } from './AdminTeamPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { ThemeSelector } from '../../lib/theme';
 import { AdminPasswordSettingsCard } from './AdminPasswordGate';
 import {
   getPhoneNotificationPermission,
@@ -922,6 +923,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               )}
             </div>
+            <ThemeSelector strip />
           </div>
         </div>
 

@@ -17,7 +17,7 @@
 
 @layer base {
   html {
-    background-color: #09090B;
+    background-color: var(--color-obsidian);
     color: #F4F4F5;
     font-family: var(--font-sans);
     scroll-behavior: smooth;
@@ -25,7 +25,7 @@
   }
 
   body {
-    background-color: #09090B;
+    background-color: var(--color-obsidian);
     min-height: 100vh;
     overflow-x: hidden;
   }
@@ -34,6 +34,89 @@
     font-family: var(--font-display);
     text-wrap: balance;
   }
+}
+
+/* 4 Selectable Color Themes */
+:root,
+html[data-theme="ember"] {
+  --color-obsidian: #09090B;
+  --color-carbon: #111115;
+  --color-graphite: #18181F;
+  --color-ember: #FF6B00;
+  --color-ember-hover: #FF852B;
+  --color-volt: #A3FF12;
+}
+
+html[data-theme="cyber"] {
+  --color-obsidian: #060B14;
+  --color-carbon: #0C1524;
+  --color-graphite: #132035;
+  --color-ember: #06B6D4;
+  --color-ember-hover: #22D3EE;
+  --color-volt: #38BDF8;
+  --color-orange-200: #a5f3fc;
+  --color-orange-300: #67e8f9;
+  --color-orange-400: #22d3ee;
+  --color-orange-500: #06b6d4;
+  --color-orange-600: #0891b2;
+  --color-orange-950: #083344;
+}
+
+html[data-theme="royal"] {
+  --color-obsidian: #0B0714;
+  --color-carbon: #140D24;
+  --color-graphite: #1E1433;
+  --color-ember: #A855F7;
+  --color-ember-hover: #C084FC;
+  --color-volt: #F472B6;
+  --color-orange-200: #e9d5ff;
+  --color-orange-300: #d8b4fe;
+  --color-orange-400: #c084fc;
+  --color-orange-500: #a855f7;
+  --color-orange-600: #9333ea;
+  --color-orange-950: #3b0764;
+}
+
+html[data-theme="emerald"] {
+  --color-obsidian: #06110D;
+  --color-carbon: #0C1D17;
+  --color-graphite: #122921;
+  --color-ember: #10B981;
+  --color-ember-hover: #34D399;
+  --color-volt: #A3FF12;
+  --color-orange-200: #a7f3d0;
+  --color-orange-300: #6ee7b7;
+  --color-orange-400: #34d399;
+  --color-orange-500: #10b981;
+  --color-orange-600: #059669;
+  --color-orange-950: #022c22;
+}
+
+html[data-theme="cyber"] .bg-\[\#09090B\],
+html[data-theme="royal"] .bg-\[\#09090B\],
+html[data-theme="emerald"] .bg-\[\#09090B\] {
+  background-color: var(--color-obsidian);
+}
+
+html[data-theme="cyber"] .bg-\[\#111115\],
+html[data-theme="royal"] .bg-\[\#111115\],
+html[data-theme="emerald"] .bg-\[\#111115\] {
+  background-color: var(--color-carbon);
+}
+
+html[data-theme="cyber"] .bg-\[\#A3FF12\],
+html[data-theme="royal"] .bg-\[\#A3FF12\] {
+  background-color: var(--color-volt);
+}
+
+html[data-theme="cyber"] .text-\[\#A3FF12\],
+html[data-theme="royal"] .text-\[\#A3FF12\] {
+  color: var(--color-volt);
+}
+
+html[data-theme="cyber"] .border-\[\#A3FF12\],
+html[data-theme="royal"] .border-\[\#A3FF12\] {
+  border-color: var(--color-volt);
 }
 
 .tabular-nums {

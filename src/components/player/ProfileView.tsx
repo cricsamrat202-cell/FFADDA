@@ -32,6 +32,7 @@ import { deleteMyAccountData, updateProfileInfo } from '../../lib/firestoreServi
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { LanguageSelector, useLanguage } from '../../lib/i18n';
+import { ThemeSelector } from '../../lib/theme';
 
 interface ProfileViewProps {
   signedIn: boolean;
@@ -233,6 +234,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
 
         <LanguageSelector />
+        <ThemeSelector />
 
         <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -571,6 +573,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       )}
 
       <LanguageSelector />
+      <ThemeSelector />
 
       <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
