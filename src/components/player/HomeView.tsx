@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Trophy, Megaphone, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowRight, Trophy, Wallet as WalletIcon } from 'lucide-react';
 import type { LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
 import { ASSETS, formatCurrency } from '../../lib/constants';
 import { SafeImage } from '../SafeImage';
@@ -35,55 +35,25 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const totalSlotsFilled = tournaments.reduce((sum, t) => sum + (t.filledSlots || 0), 0);
 
   const announcementTitle = (config.announcementTitle || '').trim() || t('hero_title_fallback');
-  const announcementText = (config.announcementText || '').trim() || t('hero_desc_fallback');
   const announcementPhoto = (config.announcementImageUrl || '').trim() || ASSETS.heroBanner;
 
   return (
     <div className="space-y-4">
-      {/* Live Admin Announcement Banner with Photo Below */}
-      <section className="rounded-2xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-[#111115] to-[#A3FF12]/10 p-3.5 sm:p-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0 flex-1">
-            <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-500/35 flex items-center justify-center shrink-0 mt-0.5">
-              <Megaphone className="w-4 h-4 text-orange-400" />
-            </div>
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">
-                  {t('hero_badge_fallback')}
-                </span>
-                <span aria-hidden="true" className="text-zinc-600">·</span>
-                <span className="text-[10px] font-mono text-[#A3FF12] font-semibold">
-                  ● {liveList.length} live
-                </span>
-              </div>
-              <p className="text-base sm:text-lg font-display font-bold text-zinc-100 leading-snug">
-                {announcementTitle}
-              </p>
-              <p className="text-xs sm:text-sm text-zinc-300 leading-snug whitespace-pre-line">
-                {announcementText}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => onNavigateTab('wallet')}
-            className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <WalletIcon className="w-3.5 h-3.5 text-[#A3FF12]" />
-            {t('btn_add_cash')}
-          </button>
-        </div>
-
-        <div className="rounded-xl overflow-hidden border border-zinc-800/90 bg-[#09090B]">
-          <SafeImage
-            src={announcementPhoto}
-            alt={announcementTitle}
-            fallbackLabel="FF ADDA"
-            className="w-full h-40 sm:h-52 md:h-60 object-cover"
-          />
-        </div>
+      {/* Full-Width Ambient Banner with Uncropped Crisp Photo */}
+      <section className="relative rounded-2xl overflow-hidden border border-orange-500/35 bg-[#09090B] flex items-center justify-center">
+        <img
+          src={announcementPhoto}
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-60 pointer-events-none select-none"
+        />
+        <div className="absolute inset-0 bg-gradient-to-r from-black/45 via-transparent to-black/45 pointer-events-none" />
+        <SafeImage
+          src={announcementPhoto}
+          alt={announcementTitle}
+          fallbackLabel="FF ADDA"
+          className="relative z-10 w-full h-auto max-h-36 sm:max-h-40 md:max-h-44 object-contain block mx-auto drop-shadow-[0_0_20px_rgba(0,0,0,0.65)]"
+        />
       </section>
 
       {/* 4-column Platform KPI strip */}

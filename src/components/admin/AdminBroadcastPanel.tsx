@@ -231,23 +231,22 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
           </div>
 
           {/* Live Player Preview */}
-          <div className="rounded-2xl border border-orange-500/30 bg-gradient-to-r from-orange-500/10 via-[#09090B] to-[#A3FF12]/10 p-3.5 space-y-2.5">
+          <div className="rounded-2xl border border-orange-500/30 bg-[#09090B] p-3.5 space-y-2.5">
             <p className="text-[10px] font-mono uppercase tracking-wider text-orange-400 font-semibold">
-              Live Preview (How Players See It)
+              Live Preview (Full Photo — How Players See It)
             </p>
-            <div className="space-y-0.5">
-              <p className="text-sm font-display font-bold text-zinc-100 leading-snug">
-                {annTitle.trim() || 'Daily Free Fire Tournaments Are Live!'}
-              </p>
-              <p className="text-xs text-zinc-400 leading-snug">
-                {annText.trim() || 'Join Solo, Duo & Squad matches with protected room IDs and fast UPI payouts.'}
-              </p>
-            </div>
-            <div className="rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950">
+            <div className="relative rounded-xl overflow-hidden border border-zinc-800 bg-zinc-950 flex items-center justify-center">
+              <img
+                src={annImage || ASSETS.heroBanner}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-60 pointer-events-none select-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-black/45 via-transparent to-black/45 pointer-events-none" />
               <img
                 src={annImage || ASSETS.heroBanner}
                 alt="Announcement preview"
-                className="w-full h-36 object-cover"
+                className="relative z-10 w-full h-auto max-h-36 object-contain block mx-auto drop-shadow-[0_0_16px_rgba(0,0,0,0.65)]"
               />
             </div>
           </div>
