@@ -29,9 +29,9 @@ const TRANSLATIONS = {
     i_verified: 'I Verified',
 
     // Home
-    hero_badge_fallback: 'Esports Tournament Hub',
-    hero_title_fallback: 'Competitive Free Fire Tournaments',
-    hero_desc_fallback: 'Enter Solo, Duo, and Squad Free Fire lobbies with live standings and instant UPI wallet support.',
+    hero_badge_fallback: 'Announcement',
+    hero_title_fallback: 'Daily Free Fire Tournaments Are Live!',
+    hero_desc_fallback: 'Join Solo, Duo & Squad matches with protected room IDs and fast UPI payouts.',
     btn_join_match: 'Join Match',
     btn_browse_matches: 'Browse Matches',
     btn_add_cash: 'Add Cash',
@@ -121,9 +121,9 @@ const TRANSLATIONS = {
     i_verified: 'वेरीफाई हो गया',
 
     // Home
-    hero_badge_fallback: 'ईस्पोर्ट्स टूर्नामेंट हब',
-    hero_title_fallback: 'फ़्री फायर टूर्नामेंट खेलें और जीतें',
-    hero_desc_fallback: 'Solo, Duo और Squad लॉबी में हिस्सा लें — लाइव रैंकिंग और तेज़ UPI पेआउट के साथ।',
+    hero_badge_fallback: 'घोषणा',
+    hero_title_fallback: 'रोज़ाना Free Fire टूर्नामेंट लाइव हैं!',
+    hero_desc_fallback: 'Solo, Duo और Squad मैच खेलें — सुरक्षित रूम ID और तेज़ UPI पेआउट के साथ।',
     btn_join_match: 'मैच जॉइन करें',
     btn_browse_matches: 'मैच देखें',
     btn_add_cash: 'पैसे जोड़ें',
@@ -213,9 +213,9 @@ const TRANSLATIONS = {
     i_verified: 'ভেরিফাই করেছি',
 
     // Home
-    hero_badge_fallback: 'ই-স্পোর্টস টুর্নামেন্ট হাব',
-    hero_title_fallback: 'ফ্রি ফায়ার টুর্নামেন্ট খেলুন ও জিতুন',
-    hero_desc_fallback: 'Solo, Duo ও Squad লবিতে খেলুন — লাইভ লিডারবোর্ড ও দ্রুত UPI পেআউট সহ।',
+    hero_badge_fallback: 'অ্যানাউন্সমেন্ট',
+    hero_title_fallback: 'প্রতিদিন Free Fire টুর্নামেন্ট চলছে!',
+    hero_desc_fallback: 'Solo, Duo ও Squad ম্যাচ খেলুন — সুরক্ষিত রুম ID ও দ্রুত UPI পেআউট সহ।',
     btn_join_match: 'ম্যাচ জয়েন করুন',
     btn_browse_matches: 'ম্যাচ দেখুন',
     btn_add_cash: 'টাকা অ্যাড করুন',

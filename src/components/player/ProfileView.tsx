@@ -6,7 +6,6 @@ import {
   Gift,
   Bell,
   HelpCircle,
-  Bot,
   FileText,
   ChevronRight,
   Save,
@@ -248,7 +247,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
           {[
             { view: 'leaderboard' as const, label: t('menu_leaderboard'), icon: Trophy },
-            { view: 'ai' as const, label: t('menu_ai'), icon: Bot },
             { view: 'support' as const, label: t('menu_support'), icon: HelpCircle },
             { view: 'legal' as const, label: t('menu_legal'), icon: FileText },
           ].map(({ view, label, icon: Icon }) => (
@@ -572,7 +570,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             sub: unreadNotifications > 0 ? `${unreadNotifications} unread` : 'All caught up',
             icon: Bell,
           },
-          { view: 'ai' as const, label: t('menu_ai'), sub: 'English · हिंदी · বাংলা', icon: Bot },
           { view: 'support' as const, label: t('menu_support'), sub: 'FAQ & ticket history', icon: HelpCircle },
           { view: 'legal' as const, label: t('menu_legal'), sub: 'Terms, Privacy, Refund & Fair Play', icon: FileText },
         ].map(({ view, label, sub, icon: Icon }) => (

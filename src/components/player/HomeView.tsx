@@ -1,8 +1,7 @@
 import React from 'react';
-import { ArrowRight, Trophy, Bot, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowRight, Trophy, Megaphone, Wallet as WalletIcon } from 'lucide-react';
 import type { LeaderboardEntry, PlayerTab, SubView, Tournament } from '../../types';
-import { ASSETS, formatCurrency } from '../../lib/constants';
-import { SafeImage } from '../SafeImage';
+import { formatCurrency } from '../../lib/constants';
 import { TournamentCard } from './TournamentCard';
 import { useLanguage } from '../../lib/i18n';
 
@@ -35,65 +34,50 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Compact Featured Hero Banner */}
-      <section className="relative rounded-2xl overflow-hidden border border-orange-500/30 bg-[#111115] shadow-lg shadow-orange-950/15">
-        <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-          <div className="lg:col-span-5 relative h-36 sm:h-44 lg:h-auto lg:min-h-[200px] overflow-hidden">
-            <SafeImage
-              src={ASSETS.heroBanner}
-              alt={featured?.title || 'FF ADDA Championship Arena'}
-              fallbackLabel="FF ADDA"
-              className="w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t lg:bg-gradient-to-r from-[#111115] via-[#111115]/35 to-transparent" />
-            <div className="absolute bottom-2.5 left-4 right-4 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono text-zinc-200">
-              <span className="text-[#A3FF12] font-semibold">● LIVE</span>
-              <span aria-hidden="true" className="text-zinc-600">·</span>
-              <span>{liveList.length} live</span>
-              <span aria-hidden="true" className="text-zinc-600">·</span>
-              <span className="text-orange-400">UPI Wallet</span>
-            </div>
+      {/* Compact Announcement Banner */}
+      <section className="rounded-2xl border border-orange-500/35 bg-gradient-to-r from-orange-500/12 via-[#111115] to-[#A3FF12]/10 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-orange-500/20 border border-orange-500/35 flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
+            <Megaphone className="w-4 h-4 text-orange-400" />
           </div>
-
-          <div className="lg:col-span-7 p-4 sm:p-5 lg:p-6 flex flex-col justify-center gap-2.5 bg-[#111115] relative">
-            <p className="text-[11px] font-semibold text-orange-400 tracking-wider uppercase">
-              {featured ? `${featured.mode} · ${featured.mapName} · Featured` : t('hero_badge_fallback')}
-            </p>
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display font-extrabold tracking-tight text-zinc-100 leading-tight">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="text-[11px] font-bold text-orange-400 uppercase tracking-wider">
+                {featured ? `${featured.mode} · ${featured.mapName}` : t('hero_badge_fallback')}
+              </span>
+              <span aria-hidden="true" className="text-zinc-600">·</span>
+              <span className="text-[10px] font-mono text-[#A3FF12] font-semibold">
+                ● {liveList.length} live
+              </span>
+            </div>
+            <p className="text-sm sm:text-base font-display font-bold text-zinc-100 leading-snug truncate">
               {featured ? featured.title : t('hero_title_fallback')}
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 leading-snug max-w-lg">
+            </p>
+            <p className="text-xs text-zinc-400 leading-snug">
               {featured
-                ? `${formatCurrency(featured.prizePool)} prize pool · ${formatCurrency(featured.perKillReward)} per kill. Protected room IDs & fast UPI payouts.`
+                ? `${formatCurrency(featured.prizePool)} prize pool · ${formatCurrency(featured.perKillReward)} per kill · Fast UPI payouts.`
                 : t('hero_desc_fallback')}
             </p>
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => (featured ? onSelectTournament(featured) : onNavigateTab('tournaments'))}
-                className="h-9 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {featured ? t('btn_join_match') : t('btn_browse_matches')}
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('wallet')}
-                className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <WalletIcon className="w-3.5 h-3.5 text-[#A3FF12]" />
-                {t('btn_add_cash')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenSubView('ai')}
-                className="h-9 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-medium text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Bot className="w-3.5 h-3.5 text-orange-400" />
-                {t('btn_ai_help')}
-              </button>
-            </div>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => (featured ? onSelectTournament(featured) : onNavigateTab('tournaments'))}
+            className="h-9 px-3.5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {featured ? t('btn_join_match') : t('btn_browse_matches')}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('wallet')}
+            className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <WalletIcon className="w-3.5 h-3.5 text-[#A3FF12]" />
+            {t('btn_add_cash')}
+          </button>
         </div>
       </section>
 

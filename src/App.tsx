@@ -915,9 +915,6 @@ function AppContent() {
             <button type="button" onClick={() => openSubView('support')} className="hover:text-zinc-200 cursor-pointer">
               Help Center
             </button>
-            <button type="button" onClick={() => openSubView('ai')} className="hover:text-zinc-200 cursor-pointer">
-              AI Assistant
-            </button>
           </div>
         </div>
       </footer>
