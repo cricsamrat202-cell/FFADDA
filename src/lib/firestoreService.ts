@@ -913,20 +913,90 @@ export async function saveRoomCredentials(
 }
 
 export async function savePlatformConfig(config: PlatformConfig): Promise<void> {
+  const rawContact = String(config.whatsappNumber || '').trim();
+  const isValidContact =
+    /^https:\/\/(t\.me|telegram\.me)\/[a-zA-Z0-9_+\-/?=&]+$/.test(rawContact) ||
+    /^@[a-zA-Z0-9_]{4,40}$/.test(rawContact) ||
+    /^[0-9+\-\s]{6,24}$/.test(rawContact);
+  const safeWhatsappNumber = isValidContact && rawContact.length >= 4 && rawContact.length <= 200
+    ? rawContact
+    : DEFAULT_WHATSAPP_NUMBER;
+
+  const minDeposit = Math.max(1, Math.min(100000, Number(config.minDeposit) || 10));
+  const maxDeposit = Math.max(10, Math.min(500000, Math.max(minDeposit, Number(config.maxDeposit) || 50000)));
+  const minWithdrawal = Math.max(1, Math.min(100000, Number(config.minWithdrawal) || 50));
+  const referralRewardAmount = Math.max(0, Math.min(5000, Number(config.referralRewardAmount) || 0));
+  const signupBonusAmount = Math.max(
+    0,
+    Math.min(500, Math.round(Number(config.signupBonusAmount ?? SIGNUP_BONUS_AMOUNT) || 0))
+  );
+
+  const rawQr = String(config.customQrUrl || '').trim();
+  const isValidQr =
+    rawQr === '' ||
+    (rawQr.length <= 500 && rawQr.startsWith('https://')) ||
+    (rawQr.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(rawQr));
+  if (!isValidQr) {
+    throw new Error('Invalid QR image format. Please re-upload a JPG, PNG, or WebP QR image.');
+  }
+
+  // Strictly whitelist keys to match firestore.rules isValidPlatformConfig()
+  const payload: Record<string, unknown> = {
+    whatsappNumber: safeWhatsappNumber,
+    whatsappDefaultMessage: String(config.whatsappDefaultMessage ?? DEFAULT_WHATSAPP_MESSAGE).trim().slice(0, 300),
+    referralRewardAmount,
+    signupBonusEnabled: config.signupBonusEnabled ?? true,
+    signupBonusAmount,
+    paidTournamentsEnabled: Boolean(config.paidTournamentsEnabled),
+    cashPrizesEnabled: Boolean(config.cashPrizesEnabled),
+    upiId: String(config.upiId || DEFAULT_UPI_ID).trim().slice(0, 120),
+    upiPayeeName: String(config.upiPayeeName || DEFAULT_UPI_PAYEE).trim().slice(0, 80),
+    customQrUrl: rawQr,
+    minDeposit,
+    maxDeposit,
+    minWithdrawal,
+    livePaymentsEnabled: config.livePaymentsEnabled ?? true,
+    depositNote: String(config.depositNote ?? DEFAULT_DEPOSIT_NOTE).trim().slice(0, 300),
+    updatedAt: serverTimestamp(),
+  };
+  if (config.complianceChecks && typeof config.complianceChecks === 'object') {
+    payload.complianceChecks = config.complianceChecks;
+  }
+  if (typeof config.aiModeLabel === 'string' && config.aiModeLabel.trim()) {
+    payload.aiModeLabel = config.aiModeLabel.trim().slice(0, 60);
+  }
+  if (typeof config.demoDataSeeded === 'boolean') {
+    payload.demoDataSeeded = config.demoDataSeeded;
+  }
+
   try {
-    await setDoc(doc(db, 'app_config', 'platform'), {
-      ...config,
-      updatedAt: serverTimestamp(),
-    });
+    try {
+      await setDoc(doc(db, 'app_config', 'platform'), payload);
+    } catch (firstErr) {
+      if (auth.currentUser) {
+        await auth.currentUser.getIdToken(true).catch(() => {});
+        await setDoc(doc(db, 'app_config', 'platform'), payload);
+      } else {
+        throw firstErr;
+      }
+    }
     invalidatePublicCache();
     await logAudit(
       'config_action',
       'Updated Platform Configuration',
       'platform',
-      `Updated platform config (paidEnabled: ${config.paidTournamentsEnabled}, signupBonus: ${config.signupBonusEnabled === false ? 0 : config.signupBonusAmount ?? SIGNUP_BONUS_AMOUNT}, whatsapp: ${config.whatsappNumber}).`
+      `Updated platform config (paidEnabled: ${Boolean(payload.paidTournamentsEnabled)}, signupBonus: ${payload.signupBonusEnabled === false ? 0 : signupBonusAmount}, upiId: ${String(payload.upiId)}).`
     );
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, 'app_config/platform');
+    console.error('savePlatformConfig failed:', err);
+    const raw = err instanceof Error ? err.message : String(err);
+    if (/permission-denied|Missing or insufficient permissions/i.test(raw)) {
+      throw new Error('Save blocked by security rules. Please Sign Out and Sign In again as Owner, then retry.');
+    }
+    if (/exceeds the maximum allowed size|too large/i.test(raw)) {
+      throw new Error('QR image is too large to save. Please crop it or upload a smaller image.');
+    }
+    throw new Error('Could not save settings right now. Please check your internet and try again.');
   }
 }
 

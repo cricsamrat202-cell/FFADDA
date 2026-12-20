@@ -63,7 +63,7 @@ import {
   formatMatchTime,
   toLocalDateTimeInput,
 } from '../../lib/constants';
-import { compressImageToDataUrl } from '../../lib/imageUtils';
+import { compressQrToDataUrl } from '../../lib/imageUtils';
 import {
   adminAdjustWalletBalance,
   adminApproveReferralWithCredit,
@@ -505,7 +505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (!file) return;
     setUploadingQr(true);
     try {
-      const compressed = await compressImageToDataUrl(file);
+      const compressed = await compressQrToDataUrl(file);
       setCfgDraft((prev) => ({ ...prev, customQrUrl: compressed }));
       onNotify('Custom QR scanner image attached. Click Save Configuration to publish.', 'success');
     } catch (err) {

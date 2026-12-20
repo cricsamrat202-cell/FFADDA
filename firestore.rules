@@ -37,7 +37,15 @@ service cloud.firestore {
       return val is string && (
         val == ''
         || (val.size() <= 500 && val.matches('^https://.*'))
-        || (val.size() <= 450000 && val.matches('^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        || (
+          val.size() <= 450000
+          && (
+            (val.size() >= 24 && val[0:23] == 'data:image/jpeg;base64,')
+            || (val.size() >= 23 && val[0:22] == 'data:image/jpg;base64,')
+            || (val.size() >= 23 && val[0:22] == 'data:image/png;base64,')
+            || (val.size() >= 24 && val[0:23] == 'data:image/webp;base64,')
+          )
+        )
       );
     }
     function isTimestampOrString(val) {

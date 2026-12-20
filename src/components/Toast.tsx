@@ -20,7 +20,7 @@ export const ToastStack: React.FC<ToastProps> = ({ items, onDismiss }) => {
         <div
           key={item.id}
           role="status"
-          className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs shadow-xl bg-[#111115] ${
+          className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs shadow-xl bg-[#111115] overflow-hidden ${
             item.tone === 'success'
               ? 'border-[#A3FF12]/40 text-zinc-100'
               : item.tone === 'error'
@@ -33,7 +33,7 @@ export const ToastStack: React.FC<ToastProps> = ({ items, onDismiss }) => {
           ) : (
             <CheckCircle2 className="w-4 h-4 text-[#A3FF12] shrink-0 mt-0.5" />
           )}
-          <span className="flex-1 leading-relaxed">{item.text}</span>
+          <span className="flex-1 min-w-0 break-words leading-relaxed">{item.text}</span>
           <button
             type="button"
             onClick={() => onDismiss(item.id)}

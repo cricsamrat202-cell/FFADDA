@@ -67,3 +67,75 @@ export async function compressImageToDataUrl(file: File): Promise<string> {
   }
   return result;
 }
+
+const MAX_QR_DATA_URL_LENGTH = 120_000;
+
+export async function compressQrToDataUrl(file: File): Promise<string> {
+  if (!ALLOWED_TYPES.has(file.type.toLowerCase())) {
+    throw new Error('Please upload a JPG, PNG, or WebP QR image.');
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error('QR image is too large. Please select an image under 10 MB.');
+  }
+
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read QR image file.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Selected file is not a valid image.'));
+    el.src = rawDataUrl;
+  });
+
+  const maxDim = 520;
+  let targetW = img.width;
+  let targetH = img.height;
+  if (targetW > maxDim || targetH > maxDim) {
+    if (targetW >= targetH) {
+      targetH = Math.round((targetH * maxDim) / targetW);
+      targetW = maxDim;
+    } else {
+      targetW = Math.round((targetW * maxDim) / targetH);
+      targetH = maxDim;
+    }
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas image compression unavailable.');
+  // Keep pure white background so PhonePe / GPay / Paytm always scan transparent PNG QRs cleanly
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, targetW, targetH);
+  ctx.drawImage(img, 0, 0, targetW, targetH);
+
+  let quality = 0.82;
+  let result = canvas.toDataURL('image/jpeg', quality);
+  while (result.length > MAX_QR_DATA_URL_LENGTH && quality > 0.45) {
+    quality -= 0.08;
+    result = canvas.toDataURL('image/jpeg', quality);
+  }
+  if (result.length > MAX_QR_DATA_URL_LENGTH) {
+    const scale = 0.72;
+    const smallCanvas = document.createElement('canvas');
+    smallCanvas.width = Math.round(targetW * scale);
+    smallCanvas.height = Math.round(targetH * scale);
+    const sCtx = smallCanvas.getContext('2d');
+    if (sCtx) {
+      sCtx.fillStyle = '#FFFFFF';
+      sCtx.fillRect(0, 0, smallCanvas.width, smallCanvas.height);
+      sCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+      result = smallCanvas.toDataURL('image/jpeg', 0.65);
+    }
+  }
+  if (result.length > 420_000) {
+    throw new Error('Could not compress QR image below storage limit. Please crop the QR and retry.');
+  }
+  return result;
+}
