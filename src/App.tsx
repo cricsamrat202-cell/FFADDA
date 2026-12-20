@@ -46,6 +46,7 @@ import { WhatsAppWidget } from './components/WhatsAppWidget';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { HomeView } from './components/player/HomeView';
 import { TournamentDetailModal } from './components/player/TournamentDetailModal';
+import { LanguageProvider, LanguageSelector, useLanguage } from './lib/i18n';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
   factory: () => Promise<{ default: T }>
@@ -53,9 +54,27 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
   return lazy(async () => {
     try {
       return await factory();
-    } catch {
-      await new Promise((r) => setTimeout(r, 400));
-      return await factory();
+    } catch (err) {
+      await new Promise((r) => setTimeout(r, 450));
+      try {
+        return await factory();
+      } catch (retryErr) {
+        const msg = retryErr instanceof Error ? retryErr.message : String(err ?? '');
+        if (/ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+          try {
+            const flag = 'ff_adda_chunk_reloaded';
+            if (!sessionStorage.getItem(flag)) {
+              sessionStorage.setItem(flag, '1');
+              window.location.reload();
+              return new Promise<{ default: T }>(() => {});
+            }
+            sessionStorage.removeItem(flag);
+          } catch {
+            // fall through to ErrorBoundary
+          }
+        }
+        throw retryErr;
+      }
     }
   });
 }
@@ -139,6 +158,7 @@ function isAdminUrl(): boolean {
 }
 
 function AppContent() {
+  const { t } = useLanguage();
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
   const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
@@ -460,9 +480,9 @@ function AppContent() {
           <div className="bg-[#111115] border border-red-500/40 rounded-2xl p-8 text-center space-y-4 max-w-md w-full">
             <ShieldCheck className="w-10 h-10 text-red-400 mx-auto" />
             <div className="space-y-1">
-              <h1 className="text-2xl font-display font-bold text-zinc-100">Owner Access Required</h1>
+              <h1 className="text-2xl font-display font-bold text-zinc-100">Admin Access Required</h1>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Signed in as <span className="font-mono text-zinc-200">{fbUser.email}</span>. Only the authorized owner account can open the FF ADDA Admin Panel.
+                Signed in as <span className="font-mono text-zinc-200">{fbUser.email}</span>. Only the Owner or an added Co-Admin can open the FF ADDA Admin Panel.
               </p>
             </div>
             <button
@@ -518,12 +538,12 @@ function AppContent() {
 
       {/* 3-Zone Top Bar */}
       <header className="sticky top-0 z-30 h-14 bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-800/80">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
             onClick={() => goTab('home')}
-            className="text-xl font-display font-extrabold tracking-tight text-zinc-100 whitespace-nowrap shrink-0 cursor-pointer"
+            className="text-lg sm:text-xl font-display font-extrabold tracking-tight text-zinc-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             FF <span className="text-orange-500">ADDA</span>
           </button>
@@ -537,7 +557,7 @@ function AppContent() {
                 !subView && activeTab === 'home' ? 'text-orange-400' : ''
               }`}
             >
-              Home
+              {t('nav_home')}
             </button>
             <button
               type="button"
@@ -546,7 +566,7 @@ function AppContent() {
                 !subView && activeTab === 'tournaments' ? 'text-orange-400' : ''
               }`}
             >
-              Tournaments
+              {t('nav_tournaments')}
             </button>
             <button
               type="button"
@@ -555,7 +575,7 @@ function AppContent() {
                 !subView && activeTab === 'matches' ? 'text-orange-400' : ''
               }`}
             >
-              My Matches
+              {t('nav_matches')}
             </button>
             <button
               type="button"
@@ -564,7 +584,7 @@ function AppContent() {
                 !subView && activeTab === 'wallet' ? 'text-orange-400' : ''
               }`}
             >
-              Wallet
+              {t('nav_wallet')}
             </button>
             <button
               type="button"
@@ -573,44 +593,46 @@ function AppContent() {
                 subView === 'leaderboard' ? 'text-orange-400' : ''
               }`}
             >
-              Leaderboard
+              {t('nav_leaderboard')}
             </button>
           </nav>
 
           {/* Zone 3: Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <LanguageSelector compact />
             <PWAInstallButton compact />
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => openSubView('admin')}
-                className="h-9 px-3.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                className="h-9 px-2.5 sm:px-3.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                title={t('admin_panel')}
               >
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                Admin Panel
+                <span className="hidden sm:inline">{t('admin_panel')}</span>
               </button>
             )}
             {fbUser ? (
               <button
                 type="button"
                 onClick={() => (unreadNotifications > 0 && subView !== 'notifications' ? openSubView('notifications') : goTab('profile'))}
-                className="h-9 px-3.5 rounded-xl bg-[#111115] border border-zinc-800 hover:border-orange-500/50 text-xs font-medium text-zinc-100 inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                className="h-9 px-2.5 sm:px-3.5 rounded-xl bg-[#111115] border border-zinc-800 hover:border-orange-500/50 text-xs font-medium text-zinc-100 inline-flex items-center gap-1.5 sm:gap-2 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {unreadNotifications > 0 ? (
                   <Bell className="w-3.5 h-3.5 text-[#A3FF12]" />
                 ) : (
                   <UserIcon className="w-3.5 h-3.5 text-orange-400" />
                 )}
-                <span className="max-w-[110px] truncate">{profile?.ign || 'Profile'}</span>
+                <span className="max-w-[72px] sm:max-w-[110px] truncate">{profile?.ign || t('nav_profile')}</span>
               </button>
             ) : (
               <button
                 type="button"
                 disabled={!authReady}
                 onClick={() => openAuth(effectiveSignupBonus > 0 ? 'signup' : 'signin')}
-                className="h-9 px-3.5 sm:px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="h-9 px-2.5 sm:px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-[11px] sm:text-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
-                {effectiveSignupBonus > 0 ? `Sign Up (+₹${effectiveSignupBonus})` : 'Sign In'}
+                {effectiveSignupBonus > 0 ? `${t('sign_up')} (+₹${effectiveSignupBonus})` : t('sign_in')}
               </button>
             )}
           </div>
@@ -624,9 +646,9 @@ function AppContent() {
             <div className="flex items-center gap-2 min-w-0">
               <Gift className="w-4 h-4 text-[#A3FF12] shrink-0" />
               <p className="text-xs sm:text-sm font-semibold text-zinc-100 leading-snug">
-                Sign Up Reward:{' '}
-                <span className="text-[#A3FF12] font-bold">₹{effectiveSignupBonus} FREE</span>{' '}
-                <span className="text-zinc-300 font-normal">direct Deposit wallet-e add hobe!</span>
+                {t('signup_reward_title')}{' '}
+                <span className="text-[#A3FF12] font-bold">₹{effectiveSignupBonus} {t('signup_reward_free')}</span>{' '}
+                <span className="text-zinc-300 font-normal">{t('signup_reward_sub')}</span>
               </p>
             </div>
             <button
@@ -635,7 +657,7 @@ function AppContent() {
               onClick={() => openAuth('signup')}
               className="h-8 px-3.5 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs whitespace-nowrap cursor-pointer transition-colors"
             >
-              Sign Up (+₹{effectiveSignupBonus})
+              {t('sign_up')} (+₹{effectiveSignupBonus})
             </button>
           </div>
         </div>
@@ -648,7 +670,7 @@ function AppContent() {
             <div className="flex items-center gap-2 min-w-0">
               <Mail className="w-4 h-4 text-amber-400 shrink-0" />
               <p className="text-xs text-amber-100 leading-snug">
-                Please verify your email (<span className="font-mono">{fbUser.email}</span>) via Inbox or Spam folder.
+                {t('verify_email_prefix')} (<span className="font-mono">{fbUser.email}</span>) {t('verify_email_suffix')}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -664,7 +686,7 @@ function AppContent() {
                 }}
                 className="h-7 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[11px] whitespace-nowrap cursor-pointer"
               >
-                Resend
+                {t('resend')}
               </button>
               <button
                 type="button"
@@ -683,7 +705,7 @@ function AppContent() {
                 }}
                 className="h-7 px-3 rounded-lg bg-zinc-900 border border-amber-500/40 text-amber-200 font-semibold text-[11px] whitespace-nowrap cursor-pointer"
               >
-                I Verified
+                {t('i_verified')}
               </button>
             </div>
           </div>
@@ -692,6 +714,7 @@ function AppContent() {
 
       {/* Main Content */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 pt-5 pb-28 md:pb-14">
+        <ErrorBoundary compact resetKey={`${activeTab}_${subView || ''}`}>
         <Suspense fallback={<ViewFallback />}>
           {subView === 'leaderboard' && (
             <LeaderboardView entries={leaderboard} onBack={() => setSubView(null)} />
@@ -782,7 +805,7 @@ function AppContent() {
               accountError={accountError}
               onRequireAuth={() => openAuth('signin')}
               onRefresh={() => refreshPlayer(fbUser)}
-              onSignOut={() => void signOut(auth)}
+              onSignOut={() => void signOut(auth).catch(() => {})}
               onNotify={notify}
             />
           )}
@@ -802,6 +825,7 @@ function AppContent() {
             />
           )}
         </Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Quiet Desktop Footer */}
@@ -830,11 +854,11 @@ function AppContent() {
         <div className="grid grid-cols-5 h-16 items-center">
           {(
             [
-              { id: 'home' as const, label: 'Home', icon: Home },
-              { id: 'tournaments' as const, label: 'Tournaments', icon: Swords },
-              { id: 'matches' as const, label: 'My Matches', icon: Crosshair },
-              { id: 'wallet' as const, label: 'Wallet', icon: WalletIcon },
-              { id: 'profile' as const, label: 'Profile', icon: UserIcon },
+              { id: 'home' as const, label: t('nav_home'), icon: Home },
+              { id: 'tournaments' as const, label: t('nav_tournaments'), icon: Swords },
+              { id: 'matches' as const, label: t('nav_matches'), icon: Crosshair },
+              { id: 'wallet' as const, label: t('nav_wallet'), icon: WalletIcon },
+              { id: 'profile' as const, label: t('nav_profile'), icon: UserIcon },
             ] as const
           ).map(({ id, label, icon: Icon }) => {
             const active = !subView && activeTab === id;
@@ -905,7 +929,9 @@ function AppContent() {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AppContent />
+      <LanguageProvider>
+        <AppContent />
+      </LanguageProvider>
     </ErrorBoundary>
   );
 }

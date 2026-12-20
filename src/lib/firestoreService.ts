@@ -31,6 +31,7 @@ import {
   sanitizeId,
 } from './constants';
 import type {
+  AdminRecord,
   AppNotification,
   LeaderboardEntry,
   MatchRoom,
@@ -471,14 +472,14 @@ export async function registerForTournament(
   const batch = writeBatch(db);
   const regPayload = {
     tournamentId: tournament.id,
-    tournamentTitle: tournament.title.slice(0, 100),
-    mode: tournament.mode,
+    tournamentTitle: (tournament.title || 'Tournament').slice(0, 100),
+    mode: tournament.mode || 'Squad',
     userId: uid,
-    ign: profile.ign.slice(0, 40),
-    freeFireUid: profile.freeFireUid.slice(0, 20),
-    teamName: teamName.trim().slice(0, 60),
-    entryFeePaid: tournament.entryType === 'Paid' ? tournament.entryFee : 0,
-    slotNumber: Math.min(tournament.maxSlots, tournament.filledSlots + 1),
+    ign: (profile.ign || 'Player').slice(0, 40),
+    freeFireUid: (profile.freeFireUid || '000000').slice(0, 20),
+    teamName: (teamName || '').trim().slice(0, 60),
+    entryFeePaid: tournament.entryType === 'Paid' ? Math.max(0, Number(tournament.entryFee) || 0) : 0,
+    slotNumber: Math.min(Math.max(1, Number(tournament.maxSlots) || 48), Math.max(0, Number(tournament.filledSlots) || 0) + 1),
     status: 'Confirmed' as const,
     registeredAt: serverTimestamp(),
   };
@@ -1231,15 +1232,18 @@ export async function loadAllTournamentsAdmin(): Promise<Tournament[]> {
 
 function toEpochMs(val: unknown): number {
   if (!val) return 0;
-  if (typeof val === 'number') return val;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
   if (typeof val === 'string') {
     const parsed = Date.parse(val);
     return Number.isNaN(parsed) ? 0 : parsed;
   }
   if (typeof val === 'object' && val !== null) {
     const maybe = val as { toMillis?: () => number; seconds?: number };
-    if (typeof maybe.toMillis === 'function') return maybe.toMillis();
-    if (typeof maybe.seconds === 'number') return maybe.seconds * 1000;
+    if (typeof maybe.toMillis === 'function') {
+      const ms = maybe.toMillis();
+      return Number.isFinite(ms) ? ms : 0;
+    }
+    if (typeof maybe.seconds === 'number' && Number.isFinite(maybe.seconds)) return maybe.seconds * 1000;
   }
   return 0;
 }
@@ -1257,7 +1261,7 @@ export async function loadPublicLeaderboard(forceRefresh = false): Promise<Leade
     const snap = await getDocs(q);
     const list = snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }))
-      .sort((a, b) => b.totalPoints - a.totalPoints);
+      .sort((a, b) => (Number(b.totalPoints) || 0) - (Number(a.totalPoints) || 0));
     publicCache.leaderboard = { data: list, expiresAt: Date.now() + 30_000 };
     return list;
   } catch {
@@ -1518,8 +1522,13 @@ export async function loadTournamentRegistrationsAdmin(
 }
 
 export async function deleteTournamentAdmin(tournamentId: string): Promise<void> {
-  await deleteDoc(doc(db, 'tournaments', tournamentId));
-  await logAudit('tournament_action', 'Deleted Tournament', tournamentId, `Deleted tournament ${tournamentId}.`);
+  try {
+    await deleteDoc(doc(db, 'tournaments', tournamentId));
+    invalidatePublicCache();
+    await logAudit('tournament_action', 'Deleted Tournament', tournamentId, `Deleted tournament ${tournamentId}.`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `tournaments/${tournamentId}`);
+  }
 }
 
 export interface KillEntryDraft {
@@ -1654,14 +1663,19 @@ export async function adminSaveMatchKillsBatch(
 }
 
 export async function adminDeleteLeaderboardEntry(entry: LeaderboardEntry): Promise<void> {
-  await deleteDoc(doc(db, 'leaderboards', entry.id));
-  await syncRealPlayerKillStats(entry.userId);
-  await logAudit(
-    'result_action',
-    'Removed Leaderboard Entry',
-    entry.id,
-    `Removed ${entry.ign} (${entry.kills} kills) from ${entry.tournamentTitle}.`
-  );
+  try {
+    await deleteDoc(doc(db, 'leaderboards', entry.id));
+    invalidatePublicCache();
+    await syncRealPlayerKillStats(entry.userId);
+    await logAudit(
+      'result_action',
+      'Removed Leaderboard Entry',
+      entry.id,
+      `Removed ${entry.ign} (${entry.kills} kills) from ${entry.tournamentTitle}.`
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `leaderboards/${entry.id}`);
+  }
 }
 
 export async function adminBroadcastNotification(
@@ -1734,3 +1748,86 @@ export async function deleteMyAccountData(uid: string): Promise<void> {
     handleFirestoreError(err, OperationType.DELETE, `users/${uid}`);
   }
 }
+
+export async function loadAdmins(): Promise<AdminRecord[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'admins'), limit(50)));
+    return snap.docs.map((d) => ({
+      ...(d.data() as AdminRecord),
+      uid: d.id,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function grantCoAdmin(targetUid: string, targetEmail: string): Promise<void> {
+  const actor = auth.currentUser;
+  if (!actor) throw new Error('Admin sign-in required.');
+  const cleanUid = targetUid.trim();
+  const cleanEmail = targetEmail.trim().toLowerCase().slice(0, 160);
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(cleanUid)) {
+    throw new Error('Invalid Firebase UID format.');
+  }
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new Error('Enter a valid email address.');
+  }
+
+  await setDoc(doc(db, 'admins', cleanUid), {
+    uid: cleanUid,
+    email: cleanEmail,
+    grantedAt: serverTimestamp(),
+    grantedBy: actor.email || actor.uid,
+  });
+
+  // Best-effort sync of role field inside users/{uid}
+  try {
+    await updateDoc(doc(db, 'users', cleanUid), {
+      role: 'admin',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal if user doc not created yet
+  }
+
+  await sendUserNotification(
+    cleanUid,
+    'Admin Access Granted!',
+    `You have been added as a Co-Admin on FF ADDA by ${actor.email || 'Owner'}. Open /admin to manage tournaments, payments & players.`,
+    'security'
+  );
+
+  await logAudit(
+    'config_action',
+    'Granted Co-Admin Access',
+    cleanUid,
+    `Added ${cleanEmail} as Co-Admin.`
+  );
+}
+
+export async function revokeCoAdmin(targetUid: string, targetEmail: string): Promise<void> {
+  const actor = auth.currentUser;
+  if (!actor) throw new Error('Owner sign-in required.');
+  if (targetEmail.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('Main Owner account cannot be removed.');
+  }
+
+  await deleteDoc(doc(db, 'admins', targetUid));
+
+  try {
+    await updateDoc(doc(db, 'users', targetUid), {
+      role: 'player',
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // non-fatal
+  }
+
+  await logAudit(
+    'config_action',
+    'Revoked Co-Admin Access',
+    targetUid,
+    `Removed Co-Admin access for ${targetEmail}.`
+  );
+}
+

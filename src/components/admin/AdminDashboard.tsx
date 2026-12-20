@@ -27,10 +27,12 @@ import {
   BellRing,
   Download,
   Clock,
+  UserPlus,
 } from 'lucide-react';
 import { doc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import type {
+  AdminRecord,
   AdminSection,
   LeaderboardEntry,
   PlatformConfig,
@@ -67,6 +69,7 @@ import {
   adminApproveReferralWithCredit,
   deleteTournamentAdmin,
   loadAdminBundle,
+  loadAdmins,
   loadTournamentRegistrationsAdmin,
   logAudit,
   savePlatformConfig,
@@ -78,6 +81,8 @@ import { AdminPaymentsPanel } from './AdminPaymentsPanel';
 import { AdminSecurityCenter } from './AdminSecurityCenter';
 import { AdminKillTracker } from './AdminKillTracker';
 import { AdminBroadcastPanel } from './AdminBroadcastPanel';
+import { AdminTeamPanel } from './AdminTeamPanel';
+import { ErrorBoundary } from '../ErrorBoundary';
 
 interface AdminDashboardProps {
   config: PlatformConfig;
@@ -95,6 +100,7 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: React.ComponentT
   { id: 'tournaments', label: 'Tournaments', icon: Swords },
   { id: 'rooms', label: 'Room Access', icon: Lock },
   { id: 'players', label: 'Players & Wallets', icon: Users },
+  { id: 'admins', label: 'Co-Admins', icon: UserPlus },
   { id: 'support', label: 'Support', icon: HelpCircle },
   { id: 'referrals', label: 'Referrals (₹5)', icon: Gift },
   { id: 'ai', label: 'AI Analytics', icon: Bot },
@@ -122,6 +128,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [leaderboards, setLeaderboards] = useState<LeaderboardEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
   const [securityReports, setSecurityReports] = useState<SecurityScanReport[]>([]);
+  const [admins, setAdmins] = useState<AdminRecord[]>([]);
 
   // Tournament create form
   const [tTitle, setTTitle] = useState('');
@@ -186,7 +193,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     refreshingRef.current = true;
     setLoading(true);
     try {
-      const bundle = await loadAdminBundle();
+      const [bundle, adminList] = await Promise.all([
+        loadAdminBundle(),
+        loadAdmins().catch(() => [] as AdminRecord[]),
+      ]);
       setTournaments(bundle.tournaments);
       setUsers(bundle.users);
       setProfiles(bundle.profiles);
@@ -198,6 +208,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setLeaderboards(bundle.leaderboards);
       setAuditLogs(bundle.auditLogs);
       setSecurityReports(bundle.securityReports);
+      setAdmins(adminList);
       if (!roomTourneyId && bundle.tournaments[0]) setRoomTourneyId(bundle.tournaments[0].id);
       if (!killTrackerTourneyId && bundle.tournaments[0]) setKillTrackerTourneyId(bundle.tournaments[0].id);
     } catch (err) {
@@ -230,49 +241,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     const admin = auth.currentUser;
     if (!admin) return;
-    const fee = Number(tFee) || 0;
-    const entryType = fee > 0 ? 'Paid' : 'Free';
-    if (entryType === 'Paid' && !config.paidTournamentsEnabled) {
-      onNotify('Enable Paid Tournament Entries inside UPI & Settings first.', 'error');
-      return;
+    try {
+      const fee = Math.max(0, Number(tFee) || 0);
+      const entryType = fee > 0 ? 'Paid' : 'Free';
+      if (entryType === 'Paid' && !config.paidTournamentsEnabled) {
+        onNotify('Enable Paid Tournament Entries inside UPI & Settings first.', 'error');
+        return;
+      }
+      const id = `t_${Date.now()}`;
+      const parsedStart = tStartTime ? new Date(tStartTime) : new Date(Date.now() + 2 * 3_600_000);
+      const startMs = Number.isNaN(parsedStart.getTime())
+        ? Date.now() + 2 * 3_600_000
+        : parsedStart.getTime();
+      const start = new Date(startMs).toISOString();
+      const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
+      const banner =
+        tMode === 'Solo' ? ASSETS.soloBanner : tMode === 'Duo' ? ASSETS.duoBanner : ASSETS.squadBanner;
+      await setDoc(doc(db, 'tournaments', id), {
+        title: tTitle.trim().slice(0, 100),
+        mode: tMode,
+        mapName: tMap.trim().slice(0, 40) || 'Bermuda',
+        entryType,
+        entryFee: fee,
+        prizePool: Math.max(0, Number(tPrize) || 0),
+        firstPrize: Math.max(0, Number(tFirstPrize) || 0),
+        secondPrize: Math.max(0, Number(tSecondPrize) || 0),
+        thirdPrize: Math.max(0, Number(tThirdPrize) || 0),
+        perKillReward: Math.max(0, Number(tKill) || 0),
+        maxSlots: Math.max(2, Math.min(100, Number(tMaxSlots) || 48)),
+        filledSlots: 0,
+        status: tStatus,
+        matchStartAt: start,
+        registrationCloseAt: preMatchIso,
+        roomRevealAt: preMatchIso,
+        bannerUrl: banner,
+        rules: tRules.trim().slice(0, 2000),
+        featured: tournaments.length === 0,
+        createdBy: admin.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await logAudit('tournament_action', 'Created Tournament', id, `Created ${tMode} tournament "${tTitle}" starting ${formatMatchTime(start)}.`);
+      setTTitle('');
+      await Promise.all([refresh(), onPlatformRefresh()]);
+      onNotify(`Tournament created! Starts: ${formatMatchTime(start)}`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not create tournament.', 'error');
     }
-    const id = `t_${Date.now()}`;
-    const parsedStart = tStartTime ? new Date(tStartTime) : new Date(Date.now() + 2 * 3_600_000);
-    const startMs = Number.isNaN(parsedStart.getTime())
-      ? Date.now() + 2 * 3_600_000
-      : parsedStart.getTime();
-    const start = new Date(startMs).toISOString();
-    const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
-    const banner =
-      tMode === 'Solo' ? ASSETS.soloBanner : tMode === 'Duo' ? ASSETS.duoBanner : ASSETS.squadBanner;
-    await setDoc(doc(db, 'tournaments', id), {
-      title: tTitle.trim().slice(0, 100),
-      mode: tMode,
-      mapName: tMap.trim().slice(0, 40),
-      entryType,
-      entryFee: fee,
-      prizePool: Number(tPrize) || 0,
-      firstPrize: Math.max(0, Number(tFirstPrize) || 0),
-      secondPrize: Math.max(0, Number(tSecondPrize) || 0),
-      thirdPrize: Math.max(0, Number(tThirdPrize) || 0),
-      perKillReward: Number(tKill) || 0,
-      maxSlots: Math.max(2, Math.min(100, Number(tMaxSlots) || 48)),
-      filledSlots: 0,
-      status: tStatus,
-      matchStartAt: start,
-      registrationCloseAt: preMatchIso,
-      roomRevealAt: preMatchIso,
-      bannerUrl: banner,
-      rules: tRules.trim().slice(0, 2000),
-      featured: tournaments.length === 0,
-      createdBy: admin.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit('tournament_action', 'Created Tournament', id, `Created ${tMode} tournament "${tTitle}" starting ${formatMatchTime(start)}.`);
-    setTTitle('');
-    await Promise.all([refresh(), onPlatformRefresh()]);
-    onNotify(`Tournament created! Starts: ${formatMatchTime(start)}`, 'success');
   };
 
   const applyTimePreset = (mode: 'plus1h' | 'plus3h' | 'today20' | 'today21' | 'tomorrow20') => {
@@ -291,35 +306,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSaveEditTournament = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingTournament) return;
-    const fee = Math.max(0, Number(editingTournament.entryFee) || 0);
-    const parsedStart = new Date(editingTournament.matchStartAt);
-    const startMs = Number.isNaN(parsedStart.getTime()) ? Date.now() + 2 * 3_600_000 : parsedStart.getTime();
-    const startIso = new Date(startMs).toISOString();
-    const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
-    await updateDoc(doc(db, 'tournaments', editingTournament.id), {
-      title: editingTournament.title.trim().slice(0, 100),
-      mode: editingTournament.mode,
-      mapName: editingTournament.mapName.trim().slice(0, 40),
-      entryType: fee > 0 ? 'Paid' : 'Free',
-      entryFee: fee,
-      prizePool: Math.max(0, Number(editingTournament.prizePool) || 0),
-      firstPrize: Math.max(0, Number(editingTournament.firstPrize) || 0),
-      secondPrize: Math.max(0, Number(editingTournament.secondPrize) || 0),
-      thirdPrize: Math.max(0, Number(editingTournament.thirdPrize) || 0),
-      perKillReward: Math.max(0, Number(editingTournament.perKillReward) || 0),
-      maxSlots: Math.max(2, Math.min(100, Number(editingTournament.maxSlots) || 48)),
-      status: editingTournament.status,
-      matchStartAt: startIso,
-      registrationCloseAt: preMatchIso,
-      roomRevealAt: preMatchIso,
-      rules: editingTournament.rules.trim().slice(0, 2000),
-      featured: Boolean(editingTournament.featured),
-      updatedAt: serverTimestamp(),
-    });
-    await logAudit('tournament_action', 'Edited Tournament', editingTournament.id, `Updated "${editingTournament.title}".`);
-    setEditingTournament(null);
-    await Promise.all([refresh(), onPlatformRefresh()]);
-    onNotify('Tournament updated.', 'success');
+    try {
+      const fee = Math.max(0, Number(editingTournament.entryFee) || 0);
+      const parsedStart = new Date(editingTournament.matchStartAt);
+      const startMs = Number.isNaN(parsedStart.getTime()) ? Date.now() + 2 * 3_600_000 : parsedStart.getTime();
+      const startIso = new Date(startMs).toISOString();
+      const preMatchIso = new Date(Math.max(Date.now(), startMs - 15 * 60_000)).toISOString();
+      await updateDoc(doc(db, 'tournaments', editingTournament.id), {
+        title: (editingTournament.title || 'Tournament').trim().slice(0, 100),
+        mode: editingTournament.mode,
+        mapName: (editingTournament.mapName || 'Bermuda').trim().slice(0, 40),
+        entryType: fee > 0 ? 'Paid' : 'Free',
+        entryFee: fee,
+        prizePool: Math.max(0, Number(editingTournament.prizePool) || 0),
+        firstPrize: Math.max(0, Number(editingTournament.firstPrize) || 0),
+        secondPrize: Math.max(0, Number(editingTournament.secondPrize) || 0),
+        thirdPrize: Math.max(0, Number(editingTournament.thirdPrize) || 0),
+        perKillReward: Math.max(0, Number(editingTournament.perKillReward) || 0),
+        maxSlots: Math.max(2, Math.min(100, Number(editingTournament.maxSlots) || 48)),
+        status: editingTournament.status,
+        matchStartAt: startIso,
+        registrationCloseAt: preMatchIso,
+        roomRevealAt: preMatchIso,
+        rules: (editingTournament.rules || '').trim().slice(0, 2000),
+        featured: Boolean(editingTournament.featured),
+        updatedAt: serverTimestamp(),
+      });
+      await logAudit('tournament_action', 'Edited Tournament', editingTournament.id, `Updated "${editingTournament.title}".`);
+      setEditingTournament(null);
+      await Promise.all([refresh(), onPlatformRefresh()]);
+      onNotify('Tournament updated.', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not update tournament.', 'error');
+    }
   };
 
   const handleViewRoster = async (t: Tournament) => {
@@ -335,33 +354,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const handleSaveRoom = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomTourneyId) return;
-    await saveRoomCredentials(
-      roomTourneyId,
-      roomId,
-      roomPass,
-      roomVisible,
-      new Date(Date.now() + 15 * 60_000).toISOString(),
-      roomNotes
-    );
-    if (roomVisible) {
-      const regs = await loadTournamentRegistrationsAdmin(roomTourneyId);
-      const t = tournaments.find((x) => x.id === roomTourneyId);
-      await Promise.all(
-        regs
-          .filter((r) => r.status === 'Confirmed')
-          .map((r) =>
-            sendUserNotification(
-              r.userId,
-              'Room ID & Password Live!',
-              `Credentials are now unlocked in My Matches for ${t?.title || 'your tournament'}.`,
-              'room'
-            )
-          )
-      );
+    if (!roomTourneyId) {
+      onNotify('Please select a tournament first.', 'error');
+      return;
     }
-    onNotify(roomVisible ? 'Room published & registered players notified.' : 'Room saved (hidden).', 'success');
-    await refresh();
+    try {
+      await saveRoomCredentials(
+        roomTourneyId,
+        roomId,
+        roomPass,
+        roomVisible,
+        new Date(Date.now() + 15 * 60_000).toISOString(),
+        roomNotes
+      );
+      if (roomVisible) {
+        const regs = await loadTournamentRegistrationsAdmin(roomTourneyId);
+        const t = tournaments.find((x) => x.id === roomTourneyId);
+        await Promise.allSettled(
+          regs
+            .filter((r) => r.status === 'Confirmed')
+            .map((r) =>
+              sendUserNotification(
+                r.userId,
+                'Room ID & Password Live!',
+                `Credentials are now unlocked in My Matches for ${t?.title || 'your tournament'}.`,
+                'room'
+              )
+            )
+        );
+      }
+      onNotify(roomVisible ? 'Room published & registered players notified.' : 'Room saved (hidden).', 'success');
+      await refresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save room credentials.', 'error');
+    }
   };
 
   const openKillTrackerFor = (tournamentId: string) => {
@@ -640,6 +666,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* Admin Content */}
       <main className="flex-1 p-5 sm:p-7 max-w-6xl w-full mx-auto space-y-6">
+        <ErrorBoundary compact resetKey={section}>
         {loading && (
           <p className="text-xs text-zinc-500">Syncing live Firestore admin data...</p>
         )}
@@ -900,7 +927,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <span className="text-xs text-zinc-400">
                       Players will see:{' '}
                       <strong className="text-[#A3FF12]">
-                        Start: {formatMatchTime(new Date(tStartTime).toISOString())}
+                        Start: {formatMatchTime(tStartTime)}
                       </strong>
                     </span>
                   )}
@@ -955,12 +982,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await updateDoc(doc(db, 'tournaments', t.id), {
-                          featured: !t.featured,
-                          updatedAt: serverTimestamp(),
-                        });
-                        await Promise.all([refresh(), onPlatformRefresh()]);
-                        onNotify(t.featured ? 'Removed from Featured.' : 'Marked as Featured.', 'info');
+                        try {
+                          await updateDoc(doc(db, 'tournaments', t.id), {
+                            featured: !t.featured,
+                            updatedAt: serverTimestamp(),
+                          });
+                          await Promise.all([refresh(), onPlatformRefresh()]);
+                          onNotify(t.featured ? 'Removed from Featured.' : 'Marked as Featured.', 'info');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not update featured status.', 'error');
+                        }
                       }}
                       className={`h-8 px-2.5 rounded-lg text-xs cursor-pointer ${
                         t.featured ? 'bg-orange-500/20 text-orange-300' : 'bg-zinc-800 text-zinc-400 hover:text-zinc-100'
@@ -979,11 +1010,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <select
                       value={t.status}
                       onChange={async (e) => {
-                        await updateDoc(doc(db, 'tournaments', t.id), {
-                          status: e.target.value,
-                          updatedAt: serverTimestamp(),
-                        });
-                        await Promise.all([refresh(), onPlatformRefresh()]);
+                        try {
+                          await updateDoc(doc(db, 'tournaments', t.id), {
+                            status: e.target.value,
+                            updatedAt: serverTimestamp(),
+                          });
+                          await Promise.all([refresh(), onPlatformRefresh()]);
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not update tournament status.', 'error');
+                        }
                       }}
                       className="h-8 px-2 rounded-lg bg-[#09090B] border border-zinc-800 text-xs text-zinc-200"
                     >
@@ -994,9 +1029,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        await deleteTournamentAdmin(t.id);
-                        await Promise.all([refresh(), onPlatformRefresh()]);
-                        onNotify('Tournament deleted.', 'info');
+                        try {
+                          await deleteTournamentAdmin(t.id);
+                          await Promise.all([refresh(), onPlatformRefresh()]);
+                          onNotify('Tournament deleted.', 'info');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not delete tournament.', 'error');
+                        }
                       }}
                       className="p-2 rounded-lg text-red-400 hover:bg-red-500/10 cursor-pointer"
                       aria-label="Delete tournament"
@@ -1280,17 +1319,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <button
                       type="button"
                       onClick={async () => {
-                        const nextStatus = statusDrafts[t.id] ?? 'Resolved';
-                        const replyText = (replyDrafts[t.id] || '').trim() || `Status updated to ${nextStatus} by Admin.`;
-                        await updateDoc(doc(db, 'support_requests', t.id), {
-                          status: nextStatus,
-                          adminReply: replyText.slice(0, 1000),
-                          updatedAt: serverTimestamp(),
-                        });
-                        await sendUserNotification(t.userId, `Support Update: ${nextStatus}`, `${t.subject}: ${replyText}`, 'announcement');
-                        setReplyDrafts((p) => ({ ...p, [t.id]: '' }));
-                        await refresh();
-                        onNotify('Support reply sent.', 'success');
+                        try {
+                          const nextStatus = statusDrafts[t.id] ?? 'Resolved';
+                          const replyText = (replyDrafts[t.id] || '').trim() || `Status updated to ${nextStatus} by Admin.`;
+                          await updateDoc(doc(db, 'support_requests', t.id), {
+                            status: nextStatus,
+                            adminReply: replyText.slice(0, 1000),
+                            updatedAt: serverTimestamp(),
+                          });
+                          await sendUserNotification(t.userId, `Support Update: ${nextStatus}`, `${t.subject}: ${replyText}`, 'announcement');
+                          setReplyDrafts((p) => ({ ...p, [t.id]: '' }));
+                          await refresh();
+                          onNotify('Support reply sent.', 'success');
+                        } catch (err) {
+                          onNotify(err instanceof Error ? err.message : 'Could not send support reply.', 'error');
+                        }
                       }}
                       className="h-9 px-3.5 rounded-lg bg-[#A3FF12] text-zinc-950 font-semibold cursor-pointer"
                     >
@@ -1360,8 +1403,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={r.status === 'Paid' || r.status === 'Rejected'}
                         onClick={async () => {
-                          await updateDoc(doc(db, 'referrals', r.id), { status: 'Rejected' });
-                          await refresh();
+                          try {
+                            await updateDoc(doc(db, 'referrals', r.id), { status: 'Rejected' });
+                            await refresh();
+                            onNotify('Referral rejected.', 'info');
+                          } catch (err) {
+                            onNotify(err instanceof Error ? err.message : 'Could not reject referral.', 'error');
+                          }
                         }}
                         className="px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 disabled:opacity-40 cursor-pointer"
                       >
@@ -1667,6 +1715,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </form>
         )}
+
+        {section === 'admins' && (
+          <AdminTeamPanel
+            admins={admins}
+            users={users}
+            profiles={profiles}
+            onRefresh={refresh}
+            onNotify={onNotify}
+          />
+        )}
+        </ErrorBoundary>
       </main>
 
       {/* Edit Tournament Modal */}

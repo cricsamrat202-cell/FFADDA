@@ -31,6 +31,7 @@ import { ASSETS, formatDateTime } from '../../lib/constants';
 import { deleteMyAccountData, updateProfileInfo } from '../../lib/firestoreService';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
+import { LanguageSelector, useLanguage } from '../../lib/i18n';
 
 interface ProfileViewProps {
   signedIn: boolean;
@@ -59,6 +60,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   accountLoading = false,
   accountError = '',
 }) => {
+  const { t } = useLanguage();
   const [editing, setEditing] = useState(false);
   const [ign, setIgn] = useState(profile?.ign || '');
   const [ffUid, setFfUid] = useState(profile?.freeFireUid || '');
@@ -217,25 +219,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     return (
       <div className="space-y-6">
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-10 text-center space-y-3">
-          <h1 className="text-3xl font-display font-bold text-zinc-100">Player Profile</h1>
+          <h1 className="text-3xl font-display font-bold text-zinc-100">{t('profile_title')}</h1>
           <p className="text-sm text-zinc-400">
-            Sign in to save your Free Fire UID, manage referrals, track winnings, and contact support.
+            {t('profile_signed_out_desc')}
           </p>
           <button
             type="button"
             onClick={onRequireAuth}
             className="h-11 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
           >
-            Sign In / Create Account
+            {t('profile_sign_in_btn')}
           </button>
         </div>
+
+        <LanguageSelector />
 
         <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img src="/pwa-192x192.png" alt="App Icon" className="w-11 h-11 rounded-xl border border-zinc-700 shrink-0" />
             <div className="min-w-0">
-              <p className="text-sm font-semibold text-zinc-100 truncate">Install FF ADDA App</p>
-              <p className="text-xs text-zinc-400 truncate">Add to your Android / iPhone home screen</p>
+              <p className="text-sm font-semibold text-zinc-100 truncate">{t('install_app_title')}</p>
+              <p className="text-xs text-zinc-400 truncate">{t('install_app_sub')}</p>
             </div>
           </div>
           <PWAInstallButton />
@@ -243,10 +247,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
           {[
-            { view: 'leaderboard' as const, label: 'Leaderboard & Results', icon: Trophy },
-            { view: 'ai' as const, label: 'AI Smart Assistant', icon: Bot },
-            { view: 'support' as const, label: 'Help Center & Support', icon: HelpCircle },
-            { view: 'legal' as const, label: 'Legal, Fair Play & Refund Policy', icon: FileText },
+            { view: 'leaderboard' as const, label: t('menu_leaderboard'), icon: Trophy },
+            { view: 'ai' as const, label: t('menu_ai'), icon: Bot },
+            { view: 'support' as const, label: t('menu_support'), icon: HelpCircle },
+            { view: 'legal' as const, label: t('menu_legal'), icon: FileText },
           ].map(({ view, label, icon: Icon }) => (
             <button
               key={view}
@@ -271,12 +275,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="space-y-4">
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-8 text-center space-y-3">
           <h1 className="text-2xl font-display font-bold text-zinc-100">
-            {accountLoading ? 'Loading Your Profile...' : 'Could Not Sync Profile'}
+            {accountLoading ? t('profile_loading') : t('profile_error')}
           </h1>
           <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
             {accountLoading
-              ? 'Please wait a moment while we load your FF ADDA account.'
-              : accountError || 'Connection was interrupted. Tap Retry Sync below to load your profile.'}
+              ? t('profile_loading_sub')
+              : accountError || t('profile_error')}
           </p>
           {!accountLoading && (
             <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
@@ -285,7 +289,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 onClick={() => void onRefresh()}
                 className="h-10 px-5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs cursor-pointer"
               >
-                Retry Sync
+                {t('retry_sync')}
               </button>
               <button
                 type="button"
@@ -293,11 +297,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="h-10 px-5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-red-500/40 text-red-400 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                Sign Out
+                {t('sign_out')}
               </button>
             </div>
           )}
         </div>
+
+        <LanguageSelector />
 
         {isAdmin && (
           <button
@@ -308,7 +314,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <div className="flex items-center gap-3 text-left">
               <Shield className="w-5 h-5 text-orange-400" />
               <div>
-                <p className="text-sm font-semibold text-zinc-100">Open Admin Dashboard</p>
+                <p className="text-sm font-semibold text-zinc-100">{t('open_admin')}</p>
                 <p className="text-xs text-zinc-400">
                   Manage tournaments, payments, players, and settings.
                 </p>
@@ -368,7 +374,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="h-10 px-4 rounded-xl bg-orange-500/15 border border-orange-500/40 hover:bg-orange-500/25 text-xs font-semibold text-orange-300 inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                Edit FF ID / Name
+                {t('edit_ff_id')}
               </button>
             )}
             <button
@@ -377,7 +383,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               className="h-10 px-4 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-red-500/40 text-xs font-medium text-red-400 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
-              Sign Out
+              {t('sign_out')}
             </button>
           </div>
         </div>
@@ -533,9 +539,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="flex items-center gap-3 text-left">
             <Shield className="w-5 h-5 text-orange-400" />
             <div>
-              <p className="text-sm font-semibold text-zinc-100">Open Admin Dashboard</p>
+              <p className="text-sm font-semibold text-zinc-100">{t('open_admin')}</p>
               <p className="text-xs text-zinc-400">
-                Manage tournaments, rooms, payments, players, results, AI analytics & Five Checks Security Center.
+                Manage tournaments, rooms, payments, players, results, AI analytics &amp; Five Checks Security Center.
               </p>
             </div>
           </div>
@@ -543,12 +549,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       )}
 
+      <LanguageSelector />
+
       <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <img src="/pwa-192x192.png" alt="App Icon" className="w-11 h-11 rounded-xl border border-zinc-700 shrink-0" />
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-zinc-100 truncate">Install FF ADDA App</p>
-            <p className="text-xs text-zinc-400 truncate">Fast full-screen Android & iOS app</p>
+            <p className="text-sm font-semibold text-zinc-100 truncate">{t('install_app_title')}</p>
+            <p className="text-xs text-zinc-400 truncate">{t('install_app_sub')}</p>
           </div>
         </div>
         <PWAInstallButton />
@@ -556,17 +564,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
         {[
-          { view: 'leaderboard' as const, label: 'Leaderboard & Results', sub: 'Official points & winners', icon: Trophy },
-          { view: 'referrals' as const, label: 'Referrals & Rewards', sub: `Code: ${profile.referralCode}`, icon: Gift },
+          { view: 'leaderboard' as const, label: t('menu_leaderboard'), sub: 'Official points & winners', icon: Trophy },
+          { view: 'referrals' as const, label: t('menu_referrals'), sub: `Code: ${profile.referralCode}`, icon: Gift },
           {
             view: 'notifications' as const,
-            label: 'Notifications',
+            label: t('menu_notifications'),
             sub: unreadNotifications > 0 ? `${unreadNotifications} unread` : 'All caught up',
             icon: Bell,
           },
-          { view: 'ai' as const, label: 'AI Smart Assistant', sub: 'English · Hindi · Bengali', icon: Bot },
-          { view: 'support' as const, label: 'Help Center & Support', sub: 'FAQ & ticket history', icon: HelpCircle },
-          { view: 'legal' as const, label: 'Legal & Compliance Policies', sub: 'Terms, Privacy, Refund & Fair Play', icon: FileText },
+          { view: 'ai' as const, label: t('menu_ai'), sub: 'English · हिंदी · বাংলা', icon: Bot },
+          { view: 'support' as const, label: t('menu_support'), sub: 'FAQ & ticket history', icon: HelpCircle },
+          { view: 'legal' as const, label: t('menu_legal'), sub: 'Terms, Privacy, Refund & Fair Play', icon: FileText },
         ].map(({ view, label, sub, icon: Icon }) => (
           <button
             key={view}
@@ -592,10 +600,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="space-y-0.5 min-w-0">
             <p className="text-sm font-semibold text-red-400 flex items-center gap-2">
               <Trash2 className="w-4 h-4 shrink-0" />
-              Delete Account
+              {t('delete_account')}
             </p>
             <p className="text-xs text-zinc-400">
-              Permanently delete your account, profile, FF ID &amp; wallet. This also removes your account from the Admin Panel.
+              {t('delete_account_desc')}
             </p>
           </div>
           <button
@@ -609,7 +617,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             className="h-10 px-4 rounded-xl bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-xs font-bold text-red-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            Delete Account
+            {t('delete_account')}
           </button>
         </div>
       )}

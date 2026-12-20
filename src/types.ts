@@ -293,6 +293,13 @@ export type SubView =
   | 'legal'
   | 'admin';
 
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  grantedAt?: unknown;
+  grantedBy: string;
+}
+
 export type AdminSection =
   | 'overview'
   | 'tournaments'
@@ -303,6 +310,7 @@ export type AdminSection =
   | 'broadcast'
   | 'support'
   | 'referrals'
+  | 'admins'
   | 'ai'
   | 'security'
   | 'settings';

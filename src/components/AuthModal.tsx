@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { SIGNUP_BONUS_AMOUNT } from '../lib/constants';
+import { useLanguage } from '../lib/i18n';
 
 export const PENDING_SIGNUP_KEY = 'ff_adda_pending_signup';
 
@@ -43,6 +44,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   initialMode = 'signin',
   onAuthSuccess,
 }) => {
+  const { t } = useLanguage();
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -244,12 +246,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div>
             <h2 className="text-3xl font-display font-bold tracking-wide text-zinc-100">
               {mode === 'signin'
-                ? 'Player Sign In'
+                ? t('auth_sign_in_title')
                 : mode === 'signup'
-                  ? 'Create Account'
+                  ? t('auth_sign_up_title')
                   : mode === 'verify-email'
-                    ? 'Verify Your Email'
-                    : 'Reset Password'}
+                    ? t('auth_verify_title')
+                    : t('auth_reset_title')}
             </h2>
             <p className="text-xs text-zinc-400 mt-1">
               {mode === 'verify-email'
@@ -378,7 +380,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     mode === 'signin' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  Sign In
+                  {t('sign_in')}
                 </button>
                 <button
                   type="button"
@@ -390,7 +392,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     mode === 'signup' ? 'bg-orange-500 text-zinc-950' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {signupBonusAmount > 0 ? `Sign Up (+₹${signupBonusAmount})` : 'Sign Up'}
+                  {signupBonusAmount > 0 ? `${t('sign_up')} (+₹${signupBonusAmount})` : t('sign_up')}
                 </button>
               </div>
             )}
@@ -399,7 +401,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block space-y-1">
                   <span className="text-[11px] text-zinc-300 font-medium">
-                    FF Name (Same as Game) *
+                    {t('auth_ff_name')}
                   </span>
                   <div className="relative">
                     <User className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
@@ -417,7 +419,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </label>
                 <label className="block space-y-1">
                   <span className="text-[11px] text-zinc-300 font-medium">
-                    FF ID / Game ID (UID) *
+                    {t('auth_ff_id')}
                   </span>
                   <div className="relative">
                     <Hash className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
@@ -446,13 +448,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   className="w-full h-11 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60 cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4 text-orange-600" />
-                  Continue with Google
+                  {t('auth_continue_google')}
                 </button>
 
                 <div className="relative flex items-center py-0.5">
                   <div className="flex-1 border-t border-zinc-800" />
                   <span className="px-3 text-[11px] text-zinc-500 whitespace-nowrap">
-                    or sign in with email
+                    {t('auth_or_email')}
                   </span>
                   <div className="flex-1 border-t border-zinc-800" />
                 </div>
@@ -461,7 +463,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               <label className="block space-y-1">
-                <span className="text-xs text-zinc-400">Email Address</span>
+                <span className="text-xs text-zinc-400">{t('auth_email_label')}</span>
                 <div className="relative">
                   <Mail className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
                   <input
@@ -477,7 +479,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               {mode !== 'reset' && (
                 <label className="block space-y-1">
-                  <span className="text-xs text-zinc-400">Password</span>
+                  <span className="text-xs text-zinc-400">{t('auth_password_label')}</span>
                   <div className="relative">
                     <Lock className="w-4 h-4 text-zinc-500 absolute left-3 top-3" />
                     <input
@@ -511,14 +513,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="w-full h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-semibold text-sm transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {busy
-                  ? 'Please wait...'
+                  ? t('auth_please_wait')
                   : mode === 'signin'
-                    ? 'Sign In'
+                    ? t('sign_in')
                     : mode === 'signup'
                       ? signupBonusAmount > 0
-                        ? `Create Account & Verify Email (+₹${signupBonusAmount})`
-                        : 'Create Account & Verify Email'
-                      : 'Send Reset Link'}
+                        ? `${t('auth_create_btn')} (+₹${signupBonusAmount})`
+                        : t('auth_create_btn')
+                      : t('auth_send_reset')}
               </button>
             </form>
 
@@ -526,15 +528,15 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               {mode === 'signin' ? (
                 <>
                   <button type="button" onClick={() => setMode('signup')} className="hover:text-orange-400 cursor-pointer">
-                    Need an account? Sign up
+                    {t('auth_need_account')}
                   </button>
                   <button type="button" onClick={() => setMode('reset')} className="hover:text-orange-400 cursor-pointer">
-                    Forgot password?
+                    {t('auth_forgot')}
                   </button>
                 </>
               ) : (
                 <button type="button" onClick={() => setMode('signin')} className="hover:text-orange-400 cursor-pointer">
-                  Back to Sign In
+                  {t('auth_back_signin')}
                 </button>
               )}
             </div>

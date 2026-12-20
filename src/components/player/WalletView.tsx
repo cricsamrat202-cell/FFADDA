@@ -30,6 +30,7 @@ import {
 } from '../../lib/constants';
 import { compressImageToDataUrl } from '../../lib/imageUtils';
 import { submitDepositRequest, submitWithdrawalRequest } from '../../lib/firestoreService';
+import { useLanguage } from '../../lib/i18n';
 
 interface WalletViewProps {
   signedIn: boolean;
@@ -64,6 +65,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
   accountError = '',
   onSignOut,
 }) => {
+  const { t } = useLanguage();
   const isLive = config.livePaymentsEnabled ?? true;
   const upiId = (config.upiId || DEFAULT_UPI_ID).trim();
   const payeeName = (config.upiPayeeName || DEFAULT_UPI_PAYEE).trim();
@@ -132,14 +134,14 @@ export const WalletView: React.FC<WalletViewProps> = ({
       <div className="space-y-4">
         <div className="rounded-2xl border border-zinc-800 bg-[#111115] p-6 text-center space-y-2.5">
           <h1 className="text-2xl sm:text-3xl font-display font-extrabold text-zinc-100">
-            UPI Wallet Vault
+            {t('wallet_title')}
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto">
-            Sign in to scan the official UPI QR, deposit with UTR &amp; screenshot proof, and withdraw your winnings.
+            {t('wallet_signed_out_desc')}
           </p>
           {signupBonusAmount > 0 && (
             <p className="text-xs font-semibold text-[#A3FF12]">
-              New players get ₹{signupBonusAmount} Free Signup Bonus automatically in their Deposit wallet!
+              ₹{signupBonusAmount} {t('wallet_bonus_line')}
             </p>
           )}
           <button
@@ -147,7 +149,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
             onClick={onRequireAuth}
             className="mt-1 h-10 px-6 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-sm cursor-pointer"
           >
-            Sign In to Wallet
+            {t('wallet_sign_in_btn')}
           </button>
         </div>
       </div>
@@ -158,12 +160,12 @@ export const WalletView: React.FC<WalletViewProps> = ({
     return (
       <div className="rounded-2xl border border-zinc-800 bg-[#111115] p-8 text-center space-y-3">
         <h1 className="text-2xl font-display font-extrabold text-zinc-100">
-          {accountLoading ? 'Loading Your Wallet...' : 'Could Not Sync Wallet'}
+          {accountLoading ? t('wallet_loading') : t('wallet_error')}
         </h1>
         <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
           {accountLoading
-            ? 'Please wait a moment while we connect to your FF ADDA wallet.'
-            : accountError || 'Connection was interrupted. Tap Retry below to load your wallet.'}
+            ? t('wallet_loading_sub')
+            : accountError || t('wallet_error')}
         </p>
         {!accountLoading && (
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
@@ -172,7 +174,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
               onClick={() => void onRefresh()}
               className="h-10 px-5 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs cursor-pointer"
             >
-              Retry Sync
+              {t('retry_sync')}
             </button>
             {onSignOut && (
               <button
@@ -180,7 +182,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 onClick={onSignOut}
                 className="h-10 px-5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-red-500/40 text-red-400 font-semibold text-xs cursor-pointer"
               >
-                Sign Out
+                {t('sign_out')}
               </button>
             )}
           </div>

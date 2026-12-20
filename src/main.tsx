@@ -23,6 +23,20 @@ if (typeof window !== 'undefined') {
       event.preventDefault();
     }
   });
+
+  window.addEventListener('vite:preloadError', () => {
+    try {
+      const flag = 'ff_adda_preload_reloaded';
+      if (!sessionStorage.getItem(flag)) {
+        sessionStorage.setItem(flag, '1');
+        window.location.reload();
+      } else {
+        sessionStorage.removeItem(flag);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  });
 }
 
 try {

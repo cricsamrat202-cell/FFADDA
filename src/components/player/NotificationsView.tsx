@@ -43,8 +43,12 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   };
 
   const markRead = async (id: string) => {
-    await updateDoc(doc(db, 'notifications', id), { read: true });
-    await onRefresh();
+    try {
+      await updateDoc(doc(db, 'notifications', id), { read: true });
+      await onRefresh();
+    } catch {
+      onNotify?.('Could not update notification right now.', 'error');
+    }
   };
 
   const markAllRead = async () => {
@@ -57,14 +61,20 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
       await batch.commit();
       await onRefresh();
       onNotify?.('All notifications marked read.', 'info');
+    } catch {
+      onNotify?.('Could not mark notifications read. Check internet.', 'error');
     } finally {
       setBusyAll(false);
     }
   };
 
   const removeItem = async (id: string) => {
-    await deleteDoc(doc(db, 'notifications', id));
-    await onRefresh();
+    try {
+      await deleteDoc(doc(db, 'notifications', id));
+      await onRefresh();
+    } catch {
+      onNotify?.('Could not delete notification right now.', 'error');
+    }
   };
 
   const unreadCount = notifications.filter((n) => !n.read).length;

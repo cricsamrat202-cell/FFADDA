@@ -4,6 +4,7 @@ import type { LeaderboardEntry, PlayerTab, SubView, Tournament } from '../../typ
 import { ASSETS, formatCurrency } from '../../lib/constants';
 import { SafeImage } from '../SafeImage';
 import { TournamentCard } from './TournamentCard';
+import { useLanguage } from '../../lib/i18n';
 
 interface HomeViewProps {
   tournaments: Tournament[];
@@ -24,6 +25,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onNavigateTab,
   onOpenSubView,
 }) => {
+  const { t } = useLanguage();
   const featured = tournaments.find((t) => t.featured) || tournaments[0];
   const liveList = tournaments.filter((t) => t.status === 'Live');
   const upcomingList = tournaments.filter((t) => t.status === 'Upcoming');
@@ -55,15 +57,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <div className="lg:col-span-7 p-4 sm:p-5 lg:p-6 flex flex-col justify-center gap-2.5 bg-[#111115] relative">
             <p className="text-[11px] font-semibold text-orange-400 tracking-wider uppercase">
-              {featured ? `${featured.mode} · ${featured.mapName} · Featured` : 'Esports Tournament Hub'}
+              {featured ? `${featured.mode} · ${featured.mapName} · Featured` : t('hero_badge_fallback')}
             </p>
             <h1 className="text-2xl sm:text-3xl lg:text-4xl font-display font-extrabold tracking-tight text-zinc-100 leading-tight">
-              {featured ? featured.title : 'Competitive Free Fire Tournaments'}
+              {featured ? featured.title : t('hero_title_fallback')}
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-snug max-w-lg">
               {featured
                 ? `${formatCurrency(featured.prizePool)} prize pool · ${formatCurrency(featured.perKillReward)} per kill. Protected room IDs & fast UPI payouts.`
-                : 'Enter Solo, Duo, and Squad Free Fire lobbies with live standings and instant UPI wallet support.'}
+                : t('hero_desc_fallback')}
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <button
@@ -71,7 +73,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 onClick={() => (featured ? onSelectTournament(featured) : onNavigateTab('tournaments'))}
                 className="h-9 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
-                {featured ? 'Join Match' : 'Browse Matches'}
+                {featured ? t('btn_join_match') : t('btn_browse_matches')}
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
               <button
@@ -80,7 +82,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="h-9 px-3.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-[#A3FF12]/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <WalletIcon className="w-3.5 h-3.5 text-[#A3FF12]" />
-                Add Cash
+                {t('btn_add_cash')}
               </button>
               <button
                 type="button"
@@ -88,7 +90,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 className="h-9 px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-200 font-medium text-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Bot className="w-3.5 h-3.5 text-orange-400" />
-                AI Help
+                {t('btn_ai_help')}
               </button>
             </div>
           </div>
@@ -98,27 +100,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* 4-column Platform KPI strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <div className="bg-[#111115] border border-zinc-800 hover:border-orange-500/30 transition-colors rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Total Tournaments</p>
+          <p className="text-xs text-zinc-500">{t('kpi_total_tournaments')}</p>
           <p className="text-3xl font-display font-bold text-zinc-100 tabular-nums mt-1">
             {tournaments.length}
           </p>
         </div>
         <div className="bg-[#111115] border border-zinc-800 hover:border-orange-500/30 transition-colors rounded-2xl p-4 sm:p-5">
-          <p className="text-xs text-zinc-500">Active Registrations</p>
+          <p className="text-xs text-zinc-500">{t('kpi_active_regs')}</p>
           <p className="text-3xl font-display font-bold text-zinc-100 tabular-nums mt-1">
             {totalSlotsFilled}
           </p>
         </div>
         <div className="bg-[#111115] border border-orange-500/25 rounded-2xl p-4 sm:p-5 relative overflow-hidden">
           <div className="absolute -right-6 -bottom-6 w-20 h-20 rounded-full bg-orange-500/10 blur-2xl pointer-events-none" />
-          <p className="text-xs text-zinc-500">Total Prize Pool</p>
+          <p className="text-xs text-zinc-500">{t('kpi_total_prize')}</p>
           <p className="text-3xl font-display font-bold text-orange-400 tabular-nums mt-1">
             {formatCurrency(totalPrize)}
           </p>
         </div>
         <div className="bg-[#111115] border border-[#A3FF12]/25 rounded-2xl p-4 sm:p-5 relative overflow-hidden">
           <div className="absolute -right-6 -bottom-6 w-20 h-20 rounded-full bg-[#A3FF12]/10 blur-2xl pointer-events-none" />
-          <p className="text-xs text-zinc-500">Live Right Now</p>
+          <p className="text-xs text-zinc-500">{t('kpi_live_now')}</p>
           <p className="text-3xl font-display font-bold text-[#A3FF12] tabular-nums mt-1">
             {liveList.length}
           </p>
@@ -130,7 +132,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex items-end justify-between gap-4">
           <div>
             <h2 className="text-2xl sm:text-3xl font-display font-bold tracking-wide text-zinc-100">
-              Upcoming & Live Matches
+              {t('upcoming_live_title')}
             </h2>
             <p className="text-xs text-zinc-400">
               {upcomingList.length} upcoming · {liveList.length} live · {completedList.length} completed
@@ -141,14 +143,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             onClick={() => onNavigateTab('tournaments')}
             className="text-xs font-semibold text-orange-400 hover:text-orange-300 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
           >
-            View All
+            {t('view_all')}
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
         {tournaments.length === 0 ? (
           <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-8 text-center space-y-2">
-            <p className="text-sm font-medium text-zinc-200">No tournaments published yet</p>
+            <p className="text-sm font-medium text-zinc-200">{t('no_tournaments')}</p>
             <p className="text-xs text-zinc-500">
               Sign in as Admin to create tournaments or load the catalog from the Owner Panel.
             </p>
@@ -172,10 +174,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
       <section className="rounded-2xl border border-zinc-800 bg-[#111115] px-4 py-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-display font-bold text-zinc-100">
-            Season Rewards · Direct UPI Payouts
+            {t('season_rewards')}
           </p>
           <p className="text-[11px] text-zinc-400">
-            Check live standings or manage your UPI wallet anytime.
+            {t('season_rewards_sub')}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -185,7 +187,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="h-9 px-3.5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <Trophy className="w-3.5 h-3.5" />
-            Leaderboard
+            {t('nav_leaderboard')}
           </button>
           <button
             type="button"
@@ -193,7 +195,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             className="h-9 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-orange-500/50 text-zinc-100 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
           >
             <WalletIcon className="w-3.5 h-3.5 text-orange-400" />
-            UPI Wallet
+            {t('upi_wallet')}
           </button>
         </div>
       </section>
@@ -203,14 +205,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-display font-bold tracking-wide text-zinc-100 flex items-center gap-2">
             <Trophy className="w-5 h-5 text-[#A3FF12]" />
-            Top Standings
+            {t('top_standings')}
           </h2>
           <button
             type="button"
             onClick={() => onOpenSubView('leaderboard')}
             className="text-xs font-semibold text-orange-400 hover:text-orange-300 cursor-pointer"
           >
-            Full Table
+            {t('full_table')}
           </button>
         </div>
 
