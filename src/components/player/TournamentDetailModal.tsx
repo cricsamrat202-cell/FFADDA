@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Clock, Users, Shield, Lock, Copy, Check, AlertTriangle, Trophy } from 'lucide-react';
+import { X, Clock, Users, Shield, Lock, Copy, Check, AlertTriangle, Trophy, Ban } from 'lucide-react';
 import type { MatchRoom, PublicProfile, Tournament, Wallet } from '../../types';
 import { formatCountdown, formatCurrency, formatDateTime } from '../../lib/constants';
 import {
@@ -21,6 +21,14 @@ interface TournamentDetailModalProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }
+
+const MANDATORY_MATCH_RULES: { match: RegExp; text: string }[] = [
+  { match: /\b48\s*(?:lv|lvl|level)\b|\blevel\s*48\b/i, text: 'Minimum 48 LV required to join.' },
+  { match: /\bryd(?:e|o)n\b/i, text: 'Ryden character is not allowed.' },
+  { match: /\bdouble\s*vector\b/i, text: 'Double Vector is not allowed.' },
+  { match: /\bpc\s*player|\bemulator/i, text: 'PC players / Emulators are not allowed.' },
+  { match: /\bpov\b|screen\s*record/i, text: 'POV: Full match screen recording is required for any player issue/dispute.' },
+];
 
 export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
   tournament,
@@ -52,7 +60,20 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
     }
   }, [tournament?.id, isRegistered]);
 
+  useEffect(() => {
+    if (!tournament) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [tournament, onClose]);
+
   if (!tournament) return null;
+
+  const extraMandatoryRules = MANDATORY_MATCH_RULES.filter(
+    (rule) => !rule.match.test(tournament.rules || '')
+  ).map((rule) => rule.text);
 
   const available = Math.max(0, tournament.maxSlots - tournament.filledSlots);
   const matchType =
@@ -106,35 +127,54 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="w-full sm:max-w-xl max-h-[92vh] overflow-y-auto bg-[#111115] border border-zinc-800 rounded-t-3xl sm:rounded-2xl shadow-2xl">
-        <div className="relative h-28 sm:h-32 w-full bg-zinc-900">
-          <SafeImage
-            src={tournament.bannerUrl}
-            alt={tournament.title}
-            fallbackLabel={tournament.title}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#111115] via-black/40 to-transparent" />
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close tournament details"
-            className="absolute top-3 right-3 w-10 h-10 rounded-full bg-black/70 hover:bg-black text-zinc-100 flex items-center justify-center transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <div className="absolute bottom-3 left-5 right-5">
-            <p className="text-xs text-zinc-300">
-              <span className="text-amber-300 font-semibold">{matchType}</span> · {teamMode} · {tournament.mapName} · {tournament.status}
-            </p>
-            <h2 className="text-3xl font-display font-bold tracking-wide text-zinc-100 leading-tight mt-0.5">
-              {tournament.title}
-            </h2>
-          </div>
-        </div>
+    <div
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="relative w-full sm:max-w-xl max-h-[92vh] flex flex-col bg-[#111115] border border-zinc-800 rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
+          aria-label="Close tournament details"
+          className="absolute top-3 right-3 z-40 w-10 h-10 rounded-full bg-black/80 hover:bg-black border border-white/25 text-white flex items-center justify-center shadow-lg transition-colors cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-        <div className="p-5 space-y-5">
+        <div className="overflow-y-auto flex-1 overscroll-contain">
+          <div className="relative h-36 sm:h-44 w-full bg-zinc-950 overflow-hidden">
+            {tournament.bannerUrl && (
+              <img
+                src={tournament.bannerUrl}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover blur-2xl scale-125 opacity-55 pointer-events-none"
+              />
+            )}
+            <SafeImage
+              src={tournament.bannerUrl}
+              alt={tournament.title}
+              fallbackLabel={tournament.title}
+              className="relative z-10 w-full h-full object-contain"
+            />
+            <div className="absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#111115] to-transparent z-20 pointer-events-none" />
+          </div>
+
+          <div className="px-5 pt-2 pb-5 space-y-5">
+            <div className="space-y-1">
+              <p className="text-xs text-zinc-300">
+                <span className="text-amber-300 font-semibold">{matchType}</span> · {teamMode} · {tournament.mapName} · {tournament.status}
+              </p>
+              <h2 className="text-xl sm:text-2xl font-display font-bold tracking-wide text-zinc-100 leading-snug break-words">
+                {tournament.title}
+              </h2>
+            </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs border-b border-zinc-800 pb-4">
             <div>
               <p className="text-zinc-500">Prize Pool</p>
@@ -207,14 +247,26 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
             </span>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-1.5">
               <Shield className="w-4 h-4 text-orange-400" />
               Tournament Rules
             </h3>
-            <p className="text-xs text-zinc-400 leading-relaxed whitespace-pre-line">
-              {tournament.rules}
-            </p>
+            {tournament.rules && (
+              <p className="text-xs text-zinc-400 leading-relaxed whitespace-pre-line">
+                {tournament.rules}
+              </p>
+            )}
+            {extraMandatoryRules.length > 0 && (
+              <ul className="rounded-xl bg-[#09090B] border border-zinc-800 p-3 space-y-1.5">
+                {extraMandatoryRules.map((ruleText) => (
+                  <li key={ruleText} className="text-xs text-zinc-200 flex items-start gap-2 leading-snug">
+                    <Ban className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                    <span>{ruleText}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
 
           <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-4 space-y-2.5">
@@ -342,6 +394,7 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
               {busy ? 'Cancelling...' : 'Cancel Registration'}
             </button>
           )}
+        </div>
         </div>
       </div>
     </div>

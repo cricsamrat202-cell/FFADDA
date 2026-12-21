@@ -179,7 +179,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [tStartTime, setTStartTime] = useState(() =>
     toLocalDateTimeInput(new Date(Date.now() + 2 * 3_600_000).toISOString())
   );
-  const [tRules, setTRules] = useState('No emulators, hacks, or teaming. Room unlocks 15 mins before start.');
+  const [tRules, setTRules] = useState(
+    'No hacks or teaming. Room unlocks 15 mins before start.\nMinimum 48 LV required to join.\nRyden character is not allowed.\nDouble Vector is not allowed.\nPC players / Emulators are not allowed.\nPOV: Full match screen recording is required for any player issue/dispute.'
+  );
 
   // Tournament edit & roster modal
   const [editingTournament, setEditingTournament] = useState<Tournament | null>(null);
