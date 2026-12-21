@@ -895,6 +895,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
           <div className="space-y-2">
             <PWAInstallButton appName="FF ADDA Admin" label="Install Admin App" fullWidth />
+            <a
+              href="/kills"
+              className="w-full h-9 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-[#A3FF12]/50 text-xs font-semibold text-[#A3FF12] inline-flex items-center justify-center gap-1.5 transition-colors"
+            >
+              <Crosshair className="w-3.5 h-3.5" />
+              Open Kills App (/kills)
+            </a>
             <div className="rounded-xl bg-[#09090B] border border-zinc-800 p-2.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-zinc-200">

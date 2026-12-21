@@ -1002,6 +1002,8 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
         (rawAnnImg.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(rawAnnImg));
       return validAnnImg ? rawAnnImg : '';
     })(),
+    tickerEnabled: Boolean(config.tickerEnabled),
+    tickerText: String(config.tickerText ?? '').trim().slice(0, 240),
     updatedAt: serverTimestamp(),
   };
   if (config.complianceChecks && typeof config.complianceChecks === 'object') {
@@ -1078,6 +1080,18 @@ export async function saveHomeAnnouncement(
     announcementTitle: cleanTitle,
     announcementText: cleanText,
     announcementImageUrl: cleanImage,
+  });
+}
+
+export async function saveHomeTicker(
+  currentConfig: PlatformConfig,
+  ticker: { enabled: boolean; text: string }
+): Promise<void> {
+  const cleanText = ticker.text.trim().slice(0, 240);
+  await savePlatformConfig({
+    ...currentConfig,
+    tickerEnabled: Boolean(ticker.enabled),
+    tickerText: cleanText,
   });
 }
 

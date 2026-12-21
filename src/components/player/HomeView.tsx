@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Trophy, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowRight, Megaphone, Trophy, Wallet as WalletIcon } from 'lucide-react';
 import type { LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
 import { ASSETS, formatCurrency } from '../../lib/constants';
 import { SafeImage } from '../SafeImage';
@@ -36,9 +36,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const announcementTitle = (config.announcementTitle || '').trim() || t('hero_title_fallback');
   const announcementPhoto = (config.announcementImageUrl || '').trim() || ASSETS.heroBanner;
+  const tickerText = (config.tickerText || '').trim();
+  const showTicker = Boolean(config.tickerEnabled && tickerText);
 
   return (
     <div className="space-y-4">
+      {/* Live Scrolling Notice Bar (Admin toggleable) */}
+      {showTicker && (
+        <div
+          role="region"
+          aria-label="Live notice"
+          className="marquee-wrapper relative overflow-hidden rounded-xl border border-orange-500/40 bg-gradient-to-r from-[#18100A] via-[#111115] to-[#18100A] h-9 flex items-center"
+        >
+          <div className="relative z-10 shrink-0 h-full px-2.5 sm:px-3 bg-orange-500 text-zinc-950 font-display font-bold text-xs tracking-wider uppercase flex items-center gap-1.5 shadow-[6px_0_16px_rgba(9,9,11,0.85)]">
+            <Megaphone className="w-3.5 h-3.5 shrink-0" />
+            <span>Live</span>
+          </div>
+          <div className="relative flex-1 overflow-hidden">
+            <div className="animate-marquee whitespace-nowrap items-center text-xs sm:text-[13px] font-semibold text-zinc-100">
+              <span className="inline-flex items-center pr-12">
+                {tickerText}
+                <span className="mx-6 text-orange-400">•</span>
+                {tickerText}
+                <span className="mx-6 text-orange-400">•</span>
+              </span>
+              <span className="inline-flex items-center pr-12" aria-hidden="true">
+                {tickerText}
+                <span className="mx-6 text-orange-400">•</span>
+                {tickerText}
+                <span className="mx-6 text-orange-400">•</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Full-Width Ambient Banner with Uncropped Crisp Photo */}
       <section className="relative rounded-2xl overflow-hidden border border-orange-500/35 bg-[#09090B] flex items-center justify-center">
         <img

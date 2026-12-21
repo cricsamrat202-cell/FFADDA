@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Send, Info, Megaphone, Upload, Trash2 } from 'lucide-react';
+import { BellRing, Send, Info, Megaphone, Upload, Trash2, Radio, Save } from 'lucide-react';
 import type { AppNotification, PlatformConfig, PrivateUser } from '../../types';
 import { ASSETS } from '../../lib/constants';
 import { compressBannerToDataUrl } from '../../lib/imageUtils';
-import { adminBroadcastNotification, saveHomeAnnouncement } from '../../lib/firestoreService';
+import { adminBroadcastNotification, saveHomeAnnouncement, saveHomeTicker } from '../../lib/firestoreService';
 
 interface AdminBroadcastPanelProps {
   config: PlatformConfig;
@@ -52,6 +52,10 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   onPlatformRefresh,
   onNotify,
 }) => {
+  const [tickerEnabled, setTickerEnabled] = useState(Boolean(config.tickerEnabled));
+  const [tickerText, setTickerText] = useState(config.tickerText || '');
+  const [tickerSaving, setTickerSaving] = useState(false);
+
   const [annTitle, setAnnTitle] = useState(config.announcementTitle || '');
   const [annText, setAnnText] = useState(config.announcementText || '');
   const [annImage, setAnnImage] = useState(config.announcementImageUrl || '');
@@ -65,10 +69,60 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   const [lastResult, setLastResult] = useState<string>('');
 
   useEffect(() => {
+    setTickerEnabled(Boolean(config.tickerEnabled));
+    setTickerText(config.tickerText || '');
+  }, [config.tickerEnabled, config.tickerText]);
+
+  useEffect(() => {
     setAnnTitle(config.announcementTitle || '');
     setAnnText(config.announcementText || '');
     setAnnImage(config.announcementImageUrl || '');
   }, [config.announcementTitle, config.announcementText, config.announcementImageUrl]);
+
+  const handleSaveTicker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTickerSaving(true);
+    try {
+      await saveHomeTicker(config, {
+        enabled: tickerEnabled,
+        text: tickerText,
+      });
+      await onPlatformRefresh();
+      onNotify(
+        tickerEnabled && tickerText.trim()
+          ? 'Live Scrolling Notice Bar is now ON for all players!'
+          : 'Live Scrolling Notice Bar turned OFF.',
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not save notice bar.', 'error');
+    } finally {
+      setTickerSaving(false);
+    }
+  };
+
+  const handleToggleTickerQuick = async () => {
+    const nextEnabled = !tickerEnabled;
+    setTickerEnabled(nextEnabled);
+    if (!tickerText.trim() && nextEnabled) return;
+    setTickerSaving(true);
+    try {
+      await saveHomeTicker(config, {
+        enabled: nextEnabled,
+        text: tickerText,
+      });
+      await onPlatformRefresh();
+      onNotify(
+        nextEnabled ? 'Notice Bar turned ON live!' : 'Notice Bar turned OFF live!',
+        'success'
+      );
+    } catch (err) {
+      setTickerEnabled(!nextEnabled);
+      onNotify(err instanceof Error ? err.message : 'Could not update notice bar.', 'error');
+    } finally {
+      setTickerSaving(false);
+    }
+  };
 
   const handleAnnPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -150,6 +204,112 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
 
   return (
     <div className="space-y-8">
+      {/* Live Scrolling Notice Bar (Marquee Ticker) */}
+      <section className="bg-[#111115] border border-[#A3FF12]/30 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-xs text-[#A3FF12] font-semibold uppercase tracking-wider flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5" />
+              1-Line Scrolling Marquee
+            </p>
+            <h2 className="text-2xl sm:text-3xl font-display font-bold text-zinc-100">
+              Live Scrolling Notice Bar
+            </h2>
+            <p className="text-xs text-zinc-400">
+              Home পেজের একদম ওপরে চলমান নোটিশ দেখান (যেমন: &quot;আজ রাত ৯টায় ফ্রি ম্যাচ!&quot;)। এখান থেকেই চালু/বন্ধ করতে পারবেন।
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={tickerSaving}
+            onClick={() => void handleToggleTickerQuick()}
+            className={`h-10 px-4 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors disabled:opacity-50 ${
+              tickerEnabled
+                ? 'bg-[#A3FF12]/15 border-[#A3FF12]/50 text-[#A3FF12]'
+                : 'bg-zinc-900 border-zinc-700 text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${
+                tickerEnabled ? 'bg-[#A3FF12]' : 'bg-zinc-600'
+              }`}
+            />
+            {tickerEnabled ? 'ON (Live)' : 'OFF (Hidden)'}
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveTicker} className="space-y-3">
+          <label className="block space-y-1">
+            <div className="flex items-center justify-between text-xs text-zinc-400">
+              <span>Notice Text</span>
+              <span className="font-mono text-[11px]">{tickerText.length}/240</span>
+            </div>
+            <input
+              maxLength={240}
+              value={tickerText}
+              onChange={(e) => setTickerText(e.target.value)}
+              placeholder='যেমন: আজ রাত ৯টায় ফ্রি Squad ম্যাচ! দ্রুত Slot বুক করুন!'
+              className="w-full h-11 px-3.5 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-[#A3FF12] focus:outline-none text-sm text-zinc-100"
+            />
+          </label>
+
+          {/* Live Ticker Preview */}
+          <div className="space-y-1">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+              Live Preview
+            </span>
+            {tickerEnabled && tickerText.trim() ? (
+              <div className="marquee-wrapper relative overflow-hidden rounded-xl border border-orange-500/40 bg-[#09090B] h-9 flex items-center">
+                <div className="relative z-10 shrink-0 h-full px-2.5 bg-orange-500 text-zinc-950 font-display font-bold text-xs uppercase flex items-center gap-1">
+                  <Megaphone className="w-3.5 h-3.5" />
+                  <span>Live</span>
+                </div>
+                <div className="relative flex-1 overflow-hidden">
+                  <div className="animate-marquee whitespace-nowrap items-center text-xs font-semibold text-zinc-100">
+                    <span className="inline-flex items-center pr-12">
+                      {tickerText.trim()}
+                      <span className="mx-6 text-orange-400">•</span>
+                      {tickerText.trim()}
+                      <span className="mx-6 text-orange-400">•</span>
+                    </span>
+                    <span className="inline-flex items-center pr-12" aria-hidden="true">
+                      {tickerText.trim()}
+                      <span className="mx-6 text-orange-400">•</span>
+                      {tickerText.trim()}
+                      <span className="mx-6 text-orange-400">•</span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="h-9 px-3 rounded-xl border border-dashed border-zinc-800 bg-[#09090B] flex items-center text-xs text-zinc-500">
+                Hidden on Home page (turn ON and enter notice text to show).
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={tickerSaving}
+              className="h-10 px-5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] disabled:opacity-50 text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {tickerSaving ? 'Saving...' : 'Save Notice Bar'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setTickerText('আজ রাত ৯টায় ফ্রি ম্যাচ! এখনই Slot বুক করুন 🔥')
+              }
+              className="h-10 px-3 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-orange-500/40 text-xs text-zinc-300 cursor-pointer"
+            >
+              + Sample Text
+            </button>
+          </div>
+        </form>
+      </section>
+
       {/* Live Home Announcement Banner Editor */}
       <section className="bg-[#111115] border border-orange-500/35 rounded-2xl p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-2">

@@ -289,6 +289,8 @@ export interface PlatformConfig {
   announcementTitle?: string;
   announcementText?: string;
   announcementImageUrl?: string;
+  tickerEnabled?: boolean;
+  tickerText?: string;
   complianceChecks?: ComplianceChecks;
   aiModeLabel?: string;
   demoDataSeeded?: boolean;
@@ -304,7 +306,8 @@ export type SubView =
   | 'support'
   | 'ai'
   | 'legal'
-  | 'admin';
+  | 'admin'
+  | 'kills';
 
 export interface AdminRecord {
   uid: string;

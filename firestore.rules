@@ -355,7 +355,7 @@ service cloud.firestore {
 
     function isValidPlatformConfig(d) {
       return d.keys().hasAll(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'updatedAt'])
-        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'updatedAt'])
+        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'tickerEnabled', 'tickerText', 'updatedAt'])
         && d.whatsappNumber is string && d.whatsappNumber.size() >= 4 && d.whatsappNumber.size() <= 200
         && (
           d.whatsappNumber.matches('^https://(t\\.me|telegram\\.me)/[a-zA-Z0-9_+\\-/?=&]+$')
@@ -382,6 +382,8 @@ service cloud.firestore {
         && (!('announcementTitle' in d) || (d.announcementTitle is string && d.announcementTitle.size() <= 120))
         && (!('announcementText' in d) || (d.announcementText is string && d.announcementText.size() <= 500))
         && (!('announcementImageUrl' in d) || isSafeProofImage(d.announcementImageUrl))
+        && (!('tickerEnabled' in d) || d.tickerEnabled is bool)
+        && (!('tickerText' in d) || (d.tickerText is string && d.tickerText.size() <= 240))
         && isTimestampOrString(d.updatedAt);
     }
 

@@ -161,8 +161,29 @@ html[data-theme="royal"] .border-\[\#A3FF12\] {
   animation: float-gentle 3.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
 }
 
+@keyframes marquee-scroll {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-marquee {
+  display: inline-flex;
+  width: max-content;
+  animation: marquee-scroll 20s linear infinite;
+}
+
+.marquee-wrapper:hover .animate-marquee {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-float-gentle {
+  .animate-float-gentle,
+  .animate-marquee {
     animation: none;
   }
 }
+

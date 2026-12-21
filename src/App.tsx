@@ -115,6 +115,9 @@ const AdminDashboard = lazyWithRetry(() =>
 const AdminPasswordGate = lazyWithRetry(() =>
   import('./components/admin/AdminPasswordGate').then((m) => ({ default: m.AdminPasswordGate }))
 );
+const KillsAppView = lazyWithRetry(() =>
+  import('./components/admin/KillsAppView').then((m) => ({ default: m.KillsAppView }))
+);
 
 const ViewFallback = () => (
   <div className="min-h-[240px] flex items-center justify-center text-xs text-zinc-400">
@@ -160,6 +163,18 @@ function isAdminUrl(): boolean {
   );
 }
 
+function isKillsUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const params = new URLSearchParams(window.location.search);
+  return (
+    path === '/kills' ||
+    path.endsWith('/kills') ||
+    params.get('view') === 'kills' ||
+    window.location.hash === '#kills'
+  );
+}
+
 function AppContent() {
   const { t } = useLanguage();
   const [authReady, setAuthReady] = useState(false);
@@ -173,7 +188,9 @@ function AppContent() {
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [activeTab, setActiveTab] = useState<PlayerTab>('home');
-  const [subView, setSubView] = useState<SubView>(() => (isAdminUrl() ? 'admin' : null));
+  const [subView, setSubView] = useState<SubView>(() =>
+    isAdminUrl() ? 'admin' : isKillsUrl() ? 'kills' : null
+  );
   const [adminCheckDone, setAdminCheckDone] = useState(false);
   const [adminUnlockedUid, setAdminUnlockedUid] = useState<string | null>(null);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
@@ -495,22 +512,29 @@ function AppContent() {
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const isAdm = subView === 'admin';
+    const isKills = subView === 'kills';
     let manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (!manifestLink) {
       manifestLink = document.createElement('link');
       manifestLink.rel = 'manifest';
       document.head.appendChild(manifestLink);
     }
-    const targetManifest = isAdm ? '/manifest-admin.webmanifest' : '/manifest.webmanifest';
+    const targetManifest = isAdm
+      ? '/manifest-admin.webmanifest'
+      : isKills
+        ? '/manifest-kills.webmanifest'
+        : '/manifest.webmanifest';
     if (manifestLink.getAttribute('href') !== targetManifest) {
       manifestLink.setAttribute('href', targetManifest);
     }
     document.title = isAdm
       ? 'FF ADDA Admin – Owner Control Panel'
-      : 'FF ADDA – Free Fire Esports Tournament & UPI Wallet App';
+      : isKills
+        ? 'FF ADDA Kills – Team & Prize Calculator'
+        : 'FF ADDA – Free Fire Esports Tournament & UPI Wallet App';
     const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
     if (appleTitle) {
-      appleTitle.setAttribute('content', isAdm ? 'FF Admin' : 'FF ADDA');
+      appleTitle.setAttribute('content', isAdm ? 'FF Admin' : isKills ? 'FF Kills' : 'FF ADDA');
     }
   }, [subView]);
 
@@ -521,6 +545,52 @@ function AppContent() {
       window.history.pushState({}, '', '/');
     }
   };
+
+  const exitKillsRoute = () => {
+    setSubView(null);
+    if (typeof window !== 'undefined' && isKillsUrl()) {
+      window.history.pushState({}, '', '/');
+    }
+  };
+
+  // Dedicated standalone /kills app route
+  if (subView === 'kills') {
+    return (
+      <ErrorBoundary resetKey="kills_app">
+        <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+        <AuthModal
+          open={authOpen}
+          onClose={() => setAuthOpen(false)}
+          onNotify={notify}
+          signupBonusAmount={effectiveSignupBonus}
+          initialMode="signin"
+          onAuthSuccess={() => {
+            if (auth.currentUser) void refreshPlayer(auth.currentUser);
+          }}
+        />
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#09090B] flex items-center justify-center text-xs text-zinc-400">
+              Loading Kills App...
+            </div>
+          }
+        >
+          <KillsAppView
+            tournaments={tournaments}
+            leaderboards={leaderboard}
+            isAdmin={isAdmin}
+            signedIn={Boolean(fbUser)}
+            authReady={authReady && (!fbUser || adminCheckDone)}
+            userEmail={fbUser?.email || undefined}
+            onRequireAuth={() => openAuth('signin')}
+            onExit={exitKillsRoute}
+            onRefresh={() => refreshPublic(true)}
+            onNotify={notify}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
 
   // Dedicated permanent /admin route
   if (subView === 'admin') {
