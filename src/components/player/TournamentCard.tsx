@@ -42,6 +42,18 @@ export const TournamentCard: React.FC<TournamentCardProps> = React.memo(({
           className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#111115] via-black/30 to-transparent" />
+        {/* Register / Entry Amount Overlay Badge on Photo */}
+        <span
+          className={`absolute top-2.5 right-2.5 z-10 px-2.5 py-1 rounded-lg text-[11px] font-mono font-extrabold tracking-wide uppercase shadow-lg border tabular-nums ${
+            tournament.entryType === 'Free' || tournament.entryFee === 0
+              ? 'bg-[#A3FF12] text-zinc-950 border-[#A3FF12]'
+              : 'bg-orange-500 text-zinc-950 border-orange-300'
+          }`}
+        >
+          {tournament.entryType === 'Free' || tournament.entryFee === 0
+            ? 'FREE REGISTER'
+            : `REGISTER ${formatCurrency(tournament.entryFee)}`}
+        </span>
         <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between gap-2">
           <div className="text-[11px] font-medium text-zinc-200 tracking-wide">
             <span className="text-amber-300 font-semibold">{matchType}</span>
