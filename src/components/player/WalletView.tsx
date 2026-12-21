@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   QrCode,
   ShieldCheck,
+  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -29,7 +30,7 @@ import {
   formatDateTime,
 } from '../../lib/constants';
 import { compressImageToDataUrl } from '../../lib/imageUtils';
-import { submitDepositRequest, submitWithdrawalRequest } from '../../lib/firestoreService';
+import { redeemPromoCode, submitDepositRequest, submitWithdrawalRequest } from '../../lib/firestoreService';
 import { useLanguage } from '../../lib/i18n';
 
 interface WalletViewProps {
@@ -91,6 +92,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
     isLive ? 'UPI' : 'Demo Payout'
   );
   const [wdDetails, setWdDetails] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const numericDepAmount = Number(depAmount) || 0;
@@ -278,6 +281,22 @@ export const WalletView: React.FC<WalletViewProps> = ({
     }
   };
 
+  const handleRedeemPromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promoCode.trim()) return;
+    setPromoBusy(true);
+    try {
+      const bonus = await redeemPromoCode(profile, wallet, promoCode);
+      setPromoCode('');
+      await onRefresh();
+      onNotify(`Promo applied! +₹${bonus} added to your wallet.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Invalid promo code.', 'error');
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Compact Wallet Header */}
@@ -325,6 +344,32 @@ export const WalletView: React.FC<WalletViewProps> = ({
           <p className="text-[11px] text-zinc-500 mt-1">Released automatically if rejected</p>
         </div>
       </div>
+
+      {/* Compact Promo Code Redeem Strip */}
+      <form
+        onSubmit={handleRedeemPromo}
+        className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-800 bg-[#111115] px-3 py-2"
+      >
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-300 shrink-0">
+          <Tag className="w-3.5 h-3.5 text-[#A3FF12]" />
+          Promo Code
+        </span>
+        <input
+          type="text"
+          value={promoCode}
+          maxLength={24}
+          onChange={(e) => setPromoCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+          placeholder="Enter code (e.g. FFADDA10)"
+          className="flex-1 min-w-[140px] h-8 px-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs font-mono uppercase text-zinc-100"
+        />
+        <button
+          type="submit"
+          disabled={promoBusy || !promoCode.trim()}
+          className="h-8 px-3.5 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          {promoBusy ? 'Applying...' : 'Apply'}
+        </button>
+      </form>
 
       {/* Action Tabs */}
       <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#111115] border border-zinc-800 rounded-xl">

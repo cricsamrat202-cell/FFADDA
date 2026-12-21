@@ -35,16 +35,19 @@ import {
 import type {
   AdminRecord,
   AppNotification,
+  BlacklistedUid,
   LeaderboardEntry,
   MatchRoom,
   PaymentStatus,
   PlatformConfig,
   PrivateUser,
+  PromoCode,
   PublicProfile,
   ReferralRecord,
   SecurityAuditLog,
   SecurityScanReport,
   SupportRequest,
+  TeammateEntry,
   Tournament,
   TournamentRegistration,
   TransactionRecord,
@@ -452,7 +455,8 @@ export async function registerForTournament(
   tournament: Tournament,
   profile: PublicProfile,
   teamName: string,
-  wallet: Wallet
+  wallet: Wallet,
+  teammates: TeammateEntry[] = []
 ): Promise<void> {
   const uid = profile.uid;
   if (tournament.status !== 'Upcoming') {
@@ -462,7 +466,33 @@ export async function registerForTournament(
     throw new Error('This tournament is already full.');
   }
   if (tournament.entryType === 'Paid' && wallet.availableBalance < tournament.entryFee) {
-    throw new Error('Insufficient demo wallet balance for this entry fee.');
+    throw new Error('Insufficient wallet balance for this entry fee. Please Add Cash first.');
+  }
+
+  const cleanTeammates = teammates
+    .map((m) => ({
+      ign: (m.ign || '').trim().slice(0, 40),
+      freeFireUid: (m.freeFireUid || '').replace(/\D/g, '').slice(0, 20),
+    }))
+    .filter((m) => m.ign.length > 0 || m.freeFireUid.length > 0)
+    .slice(0, 3);
+
+  const playerFfUid = (profile.freeFireUid || '').replace(/\D/g, '');
+  if (playerFfUid.length >= 5) {
+    const blSnap = await getDoc(doc(db, 'uid_blacklist', playerFfUid));
+    if (blSnap.exists()) {
+      const reason = (blSnap.data() as BlacklistedUid).reason || 'Rule violation';
+      throw new Error(`Your Free Fire UID (${playerFfUid}) is permanently blacklisted: ${reason}`);
+    }
+  }
+  for (const mate of cleanTeammates) {
+    if (mate.freeFireUid.length >= 5) {
+      const blSnap = await getDoc(doc(db, 'uid_blacklist', mate.freeFireUid));
+      if (blSnap.exists()) {
+        const reason = (blSnap.data() as BlacklistedUid).reason || 'Rule violation';
+        throw new Error(`Teammate UID (${mate.freeFireUid}) is blacklisted: ${reason}`);
+      }
+    }
   }
 
   const subRegRef = doc(db, 'tournaments', tournament.id, 'registrations', uid);
@@ -472,7 +502,7 @@ export async function registerForTournament(
   }
 
   const batch = writeBatch(db);
-  const regPayload = {
+  const regPayload: Record<string, unknown> = {
     tournamentId: tournament.id,
     tournamentTitle: (tournament.title || 'Tournament').slice(0, 100),
     mode: tournament.mode || 'Squad',
@@ -485,6 +515,9 @@ export async function registerForTournament(
     status: 'Confirmed' as const,
     registeredAt: serverTimestamp(),
   };
+  if (cleanTeammates.length > 0) {
+    regPayload.teammates = cleanTeammates;
+  }
 
   const mirrorRef = doc(db, 'registrations', `${tournament.id}_${uid}`);
   batch.set(subRegRef, regPayload);
@@ -506,7 +539,7 @@ export async function registerForTournament(
       type: 'entry_fee',
       amount: tournament.entryFee,
       status: 'Pending',
-      paymentMethod: 'Demo Wallet',
+      paymentMethod: 'FF ADDA Wallet',
       utrOrRef: `FEE_${tournament.id.slice(0, 12)}_${Date.now().toString().slice(-6)}`,
       remarks: `Entry fee reserved for ${tournament.title}`.slice(0, 400),
       walletMode: wallet.mode,
@@ -1966,3 +1999,244 @@ export async function revokeCoAdmin(targetUid: string, targetEmail: string): Pro
   );
 }
 
+// --- Promo Codes ---
+
+export async function redeemPromoCode(
+  profile: PublicProfile,
+  wallet: Wallet,
+  rawCode: string
+): Promise<number> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (code.length < 3 || code.length > 24) {
+    throw new Error('Enter a valid promo code (3–24 letters/numbers).');
+  }
+
+  const promoRef = doc(db, 'promo_codes', code);
+  const promoSnap = await getDoc(promoRef);
+  if (!promoSnap.exists()) {
+    throw new Error('Promo code not found.');
+  }
+  const promo = promoSnap.data() as PromoCode;
+  if (!promo.active) {
+    throw new Error('This promo code is no longer active.');
+  }
+  if (promo.expiresAt && new Date(promo.expiresAt).getTime() < Date.now()) {
+    throw new Error('This promo code has expired.');
+  }
+  if (promo.usedCount >= promo.maxUses) {
+    throw new Error('This promo code has reached its maximum usage limit.');
+  }
+
+  const redemptionId = `${code}_${profile.uid}`;
+  const redRef = doc(db, 'promo_redemptions', redemptionId);
+  const existingRed = await getDoc(redRef);
+  if (existingRed.exists()) {
+    throw new Error('You have already used this promo code.');
+  }
+
+  const bonus = Math.max(0, Number(promo.amount) || 0);
+  if (bonus <= 0) throw new Error('Invalid promo bonus amount.');
+
+  const batch = writeBatch(db);
+  batch.set(redRef, {
+    code,
+    userId: profile.uid,
+    amount: bonus,
+    redeemedAt: serverTimestamp(),
+  });
+  batch.update(promoRef, {
+    usedCount: promo.usedCount + 1,
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'wallets', profile.uid), {
+    availableBalance: Number((wallet.availableBalance + bonus).toFixed(2)),
+    lastPromoCode: code,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'transactions', `promo_${code}_${profile.uid}`), {
+    userId: profile.uid,
+    userIgn: profile.ign.slice(0, 40),
+    type: 'promo_bonus',
+    amount: bonus,
+    status: 'Paid',
+    paymentMethod: 'Promo Code',
+    utrOrRef: code,
+    remarks: `Promo code ${code} redeemed (+₹${bonus})`.slice(0, 400),
+    walletMode: wallet.mode,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    await sendUserNotification(
+      profile.uid,
+      `Promo Bonus +₹${bonus}!`,
+      `Code ${code} applied. ₹${bonus} added to your Available Wallet balance.`,
+      'wallet'
+    );
+    return bonus;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `promo_codes/${code}`);
+  }
+}
+
+export async function loadPromoCodesAdmin(): Promise<PromoCode[]> {
+  const snap = await getDocs(query(collection(db, 'promo_codes'), limit(100)));
+  return snap.docs
+    .map((d) => d.data() as PromoCode)
+    .sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export async function savePromoCodeAdmin(draft: {
+  code: string;
+  amount: number;
+  maxUses: number;
+  description?: string;
+  expiresAt?: string;
+}): Promise<void> {
+  const actor = auth.currentUser;
+  if (!actor) throw new Error('Admin sign-in required.');
+  const code = draft.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  if (code.length < 3 || code.length > 24) {
+    throw new Error('Promo code must be 3–24 letters, numbers, _ or -.');
+  }
+  const amount = Math.min(1000, Math.max(1, Number(draft.amount) || 0));
+  const maxUses = Math.min(10000, Math.max(1, Math.floor(Number(draft.maxUses) || 1)));
+
+  const payload: Record<string, unknown> = {
+    code,
+    amount,
+    maxUses,
+    usedCount: 0,
+    active: true,
+    description: (draft.description || '').trim().slice(0, 160),
+    createdBy: actor.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (draft.expiresAt && draft.expiresAt.trim()) {
+    payload.expiresAt = draft.expiresAt.trim().slice(0, 40);
+  }
+  await setDoc(doc(db, 'promo_codes', code), payload);
+  await logAudit('config_action', 'Created Promo Code', code, `Created promo code ${code} (₹${amount}, max ${maxUses} uses).`);
+}
+
+export async function togglePromoCodeAdmin(code: string, active: boolean): Promise<void> {
+  await updateDoc(doc(db, 'promo_codes', code), {
+    active,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function deletePromoCodeAdmin(code: string): Promise<void> {
+  await deleteDoc(doc(db, 'promo_codes', code));
+}
+
+// --- UID Blacklist ---
+
+export async function loadBlacklistAdmin(): Promise<BlacklistedUid[]> {
+  const snap = await getDocs(query(collection(db, 'uid_blacklist'), limit(200)));
+  return snap.docs.map((d) => d.data() as BlacklistedUid);
+}
+
+export async function addBlacklistUidAdmin(freeFireUid: string, reason: string): Promise<void> {
+  const actor = auth.currentUser;
+  if (!actor) throw new Error('Admin sign-in required.');
+  const cleanUid = freeFireUid.replace(/\D/g, '').slice(0, 20);
+  if (cleanUid.length < 5) {
+    throw new Error('Free Fire UID must be 5 to 20 digits.');
+  }
+  await setDoc(doc(db, 'uid_blacklist', cleanUid), {
+    freeFireUid: cleanUid,
+    reason: (reason.trim() || 'Rule violation / PC / Hack').slice(0, 240),
+    bannedBy: (actor.email || actor.uid).slice(0, 160),
+    createdAt: serverTimestamp(),
+  });
+  await logAudit('user_action', 'Blacklisted FF UID', cleanUid, `Blacklisted UID ${cleanUid}: ${reason}`);
+}
+
+export async function removeBlacklistUidAdmin(freeFireUid: string): Promise<void> {
+  const cleanUid = freeFireUid.replace(/\D/g, '');
+  await deleteDoc(doc(db, 'uid_blacklist', cleanUid));
+  await logAudit('user_action', 'Removed UID from Blacklist', cleanUid, `Unblocked FF UID ${cleanUid}.`);
+}
+
+// --- 1-Click Cancel Tournament & Auto Refund ---
+
+export async function adminCancelAndRefundTournament(
+  tournament: Tournament
+): Promise<{ refundedCount: number; refundedTotal: number }> {
+  const actor = auth.currentUser;
+  if (!actor) throw new Error('Admin sign-in required.');
+  const regs = await loadTournamentRegistrationsAdmin(tournament.id);
+  const confirmed = regs.filter((r) => r.status === 'Confirmed');
+
+  let refundedCount = 0;
+  let refundedTotal = 0;
+
+  for (const reg of confirmed) {
+    const fee = Math.max(0, Number(reg.entryFeePaid) || 0);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'tournaments', tournament.id, 'registrations', reg.userId), {
+      status: 'Cancelled',
+    });
+    batch.update(doc(db, 'registrations', `${tournament.id}_${reg.userId}`), {
+      status: 'Cancelled',
+    });
+
+    if (fee > 0) {
+      const wRef = doc(db, 'wallets', reg.userId);
+      const wSnap = await getDoc(wRef);
+      if (wSnap.exists()) {
+        const w = wSnap.data() as Wallet;
+        batch.update(wRef, {
+          availableBalance: Number(((Number(w.availableBalance) || 0) + fee).toFixed(2)),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'transactions', `refund_${tournament.id}_${reg.userId}`), {
+          userId: reg.userId,
+          userIgn: (reg.ign || 'Player').slice(0, 40),
+          type: 'refund',
+          amount: fee,
+          status: 'Paid',
+          paymentMethod: 'Auto Refund',
+          utrOrRef: `REF_${tournament.id.slice(0, 10)}_${Date.now().toString().slice(-6)}`,
+          remarks: `Auto refund for cancelled match: ${tournament.title}`.slice(0, 400),
+          walletMode: w.mode || 'LIVE',
+          reviewedBy: actor.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        refundedCount += 1;
+        refundedTotal += fee;
+      }
+    }
+
+    await batch.commit();
+    await sendUserNotification(
+      reg.userId,
+      'Match Cancelled — Refund Issued',
+      fee > 0
+        ? `${tournament.title} was cancelled. ₹${fee} has been refunded to your wallet.`
+        : `${tournament.title} was cancelled by the Admin.`,
+      'match'
+    );
+  }
+
+  await updateDoc(doc(db, 'tournaments', tournament.id), {
+    status: 'Cancelled',
+    filledSlots: 0,
+    updatedAt: serverTimestamp(),
+  });
+
+  invalidatePublicCache();
+  await logAudit(
+    'tournament_action',
+    'Cancelled & Auto-Refunded Tournament',
+    tournament.id,
+    `Cancelled ${tournament.title}. Refunded ${refundedCount} player(s) totaling ₹${refundedTotal}.`
+  );
+
+  return { refundedCount, refundedTotal };
+}

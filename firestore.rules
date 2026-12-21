@@ -136,7 +136,7 @@ service cloud.firestore {
 
     function isValidRegistration(d) {
       return d.keys().hasAll(['tournamentId', 'tournamentTitle', 'mode', 'userId', 'ign', 'freeFireUid', 'entryFeePaid', 'slotNumber', 'status', 'registeredAt'])
-        && d.keys().hasOnly(['tournamentId', 'tournamentTitle', 'mode', 'userId', 'ign', 'freeFireUid', 'teamName', 'entryFeePaid', 'slotNumber', 'status', 'registeredAt'])
+        && d.keys().hasOnly(['tournamentId', 'tournamentTitle', 'mode', 'userId', 'ign', 'freeFireUid', 'teamName', 'teammates', 'entryFeePaid', 'slotNumber', 'status', 'registeredAt'])
         && d.tournamentId is string && isValidId(d.tournamentId)
         && d.tournamentTitle is string && d.tournamentTitle.size() <= 100
         && d.mode in ['Solo', 'Duo', 'Squad', 'Clash Squad', 'Full Map']
@@ -144,6 +144,7 @@ service cloud.firestore {
         && d.ign is string && d.ign.size() >= 1 && d.ign.size() <= 40
         && d.freeFireUid is string && d.freeFireUid.size() <= 20
         && (!('teamName' in d) || (d.teamName is string && d.teamName.size() <= 60))
+        && (!('teammates' in d) || (d.teammates is list && d.teammates.size() <= 3))
         && d.entryFeePaid is number && d.entryFeePaid >= 0
         && d.slotNumber is number && d.slotNumber >= 1 && d.slotNumber <= 100
         && d.status in ['Confirmed', 'Cancelled']
@@ -165,14 +166,48 @@ service cloud.firestore {
 
     function isValidWallet(d) {
       return d.keys().hasAll(['userId', 'availableBalance', 'winningBalance', 'reservedBalance', 'currency', 'mode', 'updatedAt'])
-        && d.keys().hasOnly(['userId', 'availableBalance', 'winningBalance', 'reservedBalance', 'currency', 'mode', 'updatedAt'])
+        && d.keys().hasOnly(['userId', 'availableBalance', 'winningBalance', 'reservedBalance', 'currency', 'mode', 'lastPromoCode', 'updatedAt'])
         && d.userId is string && isValidId(d.userId)
         && d.availableBalance is number && d.availableBalance >= 0
         && d.winningBalance is number && d.winningBalance >= 0
         && d.reservedBalance is number && d.reservedBalance >= 0
         && d.currency == 'INR'
         && d.mode in ['DEMO', 'LIVE']
+        && (!('lastPromoCode' in d) || (d.lastPromoCode is string && d.lastPromoCode.size() >= 2 && d.lastPromoCode.size() <= 24 && d.lastPromoCode.matches('^[A-Z0-9_\\-]+$')))
         && isTimestampOrString(d.updatedAt);
+    }
+
+    function isValidPromoCode(d) {
+      return d.keys().hasAll(['code', 'amount', 'maxUses', 'usedCount', 'active', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'amount', 'maxUses', 'usedCount', 'active', 'expiresAt', 'description', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.code is string && d.code.size() >= 3 && d.code.size() <= 24 && d.code.matches('^[A-Z0-9_\\-]+$')
+        && d.amount is number && d.amount >= 1 && d.amount <= 1000
+        && d.maxUses is number && d.maxUses >= 1 && d.maxUses <= 10000
+        && d.usedCount is number && d.usedCount >= 0 && d.usedCount <= d.maxUses
+        && d.active is bool
+        && (!('expiresAt' in d) || (d.expiresAt is string && d.expiresAt.size() <= 40))
+        && (!('description' in d) || (d.description is string && d.description.size() <= 160))
+        && d.createdBy is string && d.createdBy.size() <= 128
+        && isTimestampOrString(d.createdAt)
+        && isTimestampOrString(d.updatedAt);
+    }
+
+    function isValidPromoRedemption(d) {
+      return d.keys().hasAll(['code', 'userId', 'amount', 'redeemedAt'])
+        && d.keys().hasOnly(['code', 'userId', 'amount', 'redeemedAt'])
+        && d.code is string && d.code.size() >= 3 && d.code.size() <= 24 && d.code.matches('^[A-Z0-9_\\-]+$')
+        && d.userId is string && isValidId(d.userId)
+        && d.amount is number && d.amount >= 1 && d.amount <= 1000
+        && isTimestampOrString(d.redeemedAt);
+    }
+
+    function isValidBlacklistUid(d) {
+      return d.keys().hasAll(['freeFireUid', 'reason', 'bannedBy', 'createdAt'])
+        && d.keys().hasOnly(['freeFireUid', 'reason', 'bannedBy', 'createdAt'])
+        && d.freeFireUid is string && d.freeFireUid.size() >= 5 && d.freeFireUid.size() <= 20 && d.freeFireUid.matches('^[0-9]+$')
+        && d.reason is string && d.reason.size() <= 240
+        && d.bannedBy is string && d.bannedBy.size() <= 160
+        && isTimestampOrString(d.createdAt);
     }
 
     function isValidTransaction(d) {
@@ -180,7 +215,7 @@ service cloud.firestore {
         && d.keys().hasOnly(['userId', 'userIgn', 'type', 'amount', 'status', 'paymentMethod', 'utrOrRef', 'proofUrl', 'remarks', 'walletMode', 'reviewedBy', 'createdAt', 'updatedAt'])
         && d.userId is string && isValidId(d.userId)
         && d.userIgn is string && d.userIgn.size() <= 40
-        && d.type in ['deposit', 'withdrawal', 'entry_fee', 'prize_win', 'referral_bonus', 'signup_bonus', 'refund']
+        && d.type in ['deposit', 'withdrawal', 'entry_fee', 'prize_win', 'referral_bonus', 'signup_bonus', 'promo_bonus', 'refund']
         && d.amount is number && d.amount > 0 && d.amount <= 500000
         && d.status in ['Pending', 'Under Review', 'Approved', 'Processing', 'Paid', 'Rejected', 'Failed']
         && d.paymentMethod is string && d.paymentMethod.size() <= 60
@@ -379,6 +414,19 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/transactions/$(txId));
     }
 
+    function isRedeemingPromoAtomically(code, oldBal, newBal) {
+      let promoPath = /databases/$(database)/documents/promo_codes/$(code);
+      let redId = code + '_' + request.auth.uid;
+      let txId = 'promo_' + code + '_' + request.auth.uid;
+      return exists(promoPath)
+        && get(promoPath).data.active == true
+        && get(promoPath).data.usedCount < get(promoPath).data.maxUses
+        && !exists(/databases/$(database)/documents/promo_redemptions/$(redId))
+        && existsAfter(/databases/$(database)/documents/promo_redemptions/$(redId))
+        && existsAfter(/databases/$(database)/documents/transactions/$(txId))
+        && newBal == oldBal + get(promoPath).data.amount;
+    }
+
     // --- Collection Rules ---
 
     // Public non-PII profiles
@@ -487,7 +535,8 @@ service cloud.firestore {
           && incoming().status == 'Confirmed'
           && incoming().registeredAt == request.time
           && exists(/databases/$(database)/documents/tournaments/$(tournamentId))
-          && get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'Upcoming';
+          && get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status == 'Upcoming'
+          && !exists(/databases/$(database)/documents/uid_blacklist/$(incoming().freeFireUid));
         allow update: if isSignedIn() && isValidId(tournamentId) && isValidId(userId) && isValidRegistration(incoming())
           && incoming().userId == existing().userId
           && incoming().tournamentId == existing().tournamentId
@@ -600,6 +649,17 @@ service cloud.firestore {
             && incoming().reservedBalance == existing().reservedBalance
             && incoming().updatedAt == request.time
           )
+          || (
+            // Player atomically redeeming a valid one-time promo code
+            isOwner(userId)
+            && ('lastPromoCode' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableBalance', 'lastPromoCode', 'updatedAt'])
+            && incoming().mode == existing().mode
+            && incoming().winningBalance == existing().winningBalance
+            && incoming().reservedBalance == existing().reservedBalance
+            && isRedeemingPromoAtomically(incoming().lastPromoCode, existing().availableBalance, incoming().availableBalance)
+            && incoming().updatedAt == request.time
+          )
         );
       allow delete: if isValidId(userId) && (isAdmin() || (isOwner(userId) && !isBootstrappedAdmin()));
     }
@@ -628,6 +688,20 @@ service cloud.firestore {
             && incoming().amount == getEffectiveSignupBonus()
             && incoming().status == 'Paid'
             && incoming().utrOrRef == 'SIGNUP_BONUS'
+            && incoming().walletMode in ['DEMO', 'LIVE']
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('reviewedBy' in incoming())
+          )
+          || (
+            incoming().userId == request.auth.uid
+            && incoming().type == 'promo_bonus'
+            && incoming().status == 'Paid'
+            && incoming().utrOrRef.matches('^[A-Z0-9_\\-]{3,24}$')
+            && transactionId == ('promo_' + incoming().utrOrRef + '_' + request.auth.uid)
+            && exists(/databases/$(database)/documents/promo_codes/$(incoming().utrOrRef))
+            && get(/databases/$(database)/documents/promo_codes/$(incoming().utrOrRef)).data.active == true
+            && incoming().amount == get(/databases/$(database)/documents/promo_codes/$(incoming().utrOrRef)).data.amount
             && incoming().walletMode in ['DEMO', 'LIVE']
             && incoming().createdAt == request.time
             && incoming().updatedAt == request.time
@@ -760,6 +834,56 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(docId) && isValidAdminPanelLock(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if isBootstrappedAdmin() && isValidId(docId);
+    }
+
+    // Promo Codes (players can get a specific code to redeem; admin manages list/CRUD)
+    match /promo_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(code) && isValidPromoCode(incoming())
+        && incoming().code == code
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(code) && isValidPromoCode(incoming())
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().active == true
+            && existing().usedCount < existing().maxUses
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
+            && incoming().usedCount == existing().usedCount + 1
+            && incoming().updatedAt == request.time
+            && !exists(/databases/$(database)/documents/promo_redemptions/$(code + '_' + request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/promo_redemptions/$(code + '_' + request.auth.uid))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(code);
+    }
+
+    // One-time Promo Redemptions
+    match /promo_redemptions/{redemptionId} {
+      allow get: if isSignedIn() && isValidId(redemptionId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(redemptionId) && isValidPromoRedemption(incoming())
+        && incoming().userId == request.auth.uid
+        && redemptionId == (incoming().code + '_' + request.auth.uid)
+        && exists(/databases/$(database)/documents/promo_codes/$(incoming().code))
+        && get(/databases/$(database)/documents/promo_codes/$(incoming().code)).data.active == true
+        && incoming().amount == get(/databases/$(database)/documents/promo_codes/$(incoming().code)).data.amount
+        && incoming().redeemedAt == request.time;
+      allow update, delete: if isAdmin() && isValidId(redemptionId);
+    }
+
+    // Permanent Free Fire UID Blacklist (checked at registration, managed by Admin)
+    match /uid_blacklist/{ffUid} {
+      allow get: if isSignedIn() && ffUid.matches('^[0-9]{5,20}$');
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && ffUid.matches('^[0-9]{5,20}$') && isValidBlacklistUid(incoming())
+        && incoming().freeFireUid == ffUid
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && ffUid.matches('^[0-9]{5,20}$');
     }
   }
 }

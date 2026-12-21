@@ -9,6 +9,7 @@ import {
   ExternalLink,
   X,
   Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import type { PaymentStatus, TransactionRecord, WithdrawalRequest } from '../../types';
 import { formatCurrency, formatDateTime } from '../../lib/constants';
@@ -65,6 +66,25 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
           (t.paymentMethod || '').toLowerCase().includes(q)
       );
   }, [transactions, statusFilter, search]);
+
+  const duplicateUtrCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of transactions) {
+      if (t.type !== 'deposit') continue;
+      const key = (t.utrOrRef || '').trim().toUpperCase();
+      if (!key) continue;
+      map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [transactions]);
+
+  const duplicateAlertCount = useMemo(() => {
+    let count = 0;
+    duplicateUtrCounts.forEach((v) => {
+      if (v > 1) count += 1;
+    });
+    return count;
+  }, [duplicateUtrCounts]);
 
   const filteredWithdrawals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -257,6 +277,16 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
         </div>
       </div>
 
+      {/* Duplicate UTR Alert */}
+      {subTab === 'deposits' && duplicateAlertCount > 0 && (
+        <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-200 flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+          <span>
+            <strong>Duplicate UTR Alert:</strong> {duplicateAlertCount} UTR number(s) appear more than once in deposit history. Verify carefully before approving!
+          </span>
+        </div>
+      )}
+
       {/* Lists */}
       {subTab === 'deposits' ? (
         deposits.length === 0 ? (
@@ -268,8 +298,15 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
             {deposits.map((tx) => {
               const isDataImage = Boolean(tx.proofUrl && tx.proofUrl.startsWith('data:image/'));
               const isHttpsLink = Boolean(tx.proofUrl && tx.proofUrl.startsWith('https://'));
+              const utrKey = (tx.utrOrRef || '').trim().toUpperCase();
+              const isDupUtr = (duplicateUtrCounts.get(utrKey) || 0) > 1;
               return (
-                <div key={tx.id} className="bg-[#111115] border border-zinc-800 rounded-2xl p-4 space-y-3">
+                <div
+                  key={tx.id}
+                  className={`bg-[#111115] border rounded-2xl p-4 space-y-3 ${
+                    isDupUtr ? 'border-red-500/60' : 'border-zinc-800'
+                  }`}
+                >
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1.5 flex-1 min-w-[220px]">
                       <p className="text-[11px] text-zinc-500">
@@ -280,9 +317,15 @@ export const AdminPaymentsPanel: React.FC<AdminPaymentsPanelProps> = ({
                         <span className="text-[#A3FF12] tabular-nums">{formatCurrency(tx.amount)}</span>
                       </h3>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono text-zinc-300 bg-[#09090B] border border-zinc-800 px-2.5 py-1 rounded-lg">
+                        <span className={`text-xs font-mono bg-[#09090B] border px-2.5 py-1 rounded-lg ${isDupUtr ? 'text-red-300 border-red-500/50' : 'text-zinc-300 border-zinc-800'}`}>
                           UTR: {tx.utrOrRef}
                         </span>
+                        {isDupUtr && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-red-600 text-white inline-flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3" />
+                            DUPLICATE UTR ({duplicateUtrCounts.get(utrKey)}x)
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => copyText(tx.utrOrRef, 'UTR')}

@@ -19,6 +19,8 @@ import {
   X,
   ArrowUpRight,
   ArrowDownLeft,
+  Share2,
+  ImageDown,
 } from 'lucide-react';
 import type {
   LeaderboardEntry,
@@ -28,6 +30,7 @@ import type {
   Wallet,
 } from '../../types';
 import { downloadCsv, formatCurrency, getPlacementPoints } from '../../lib/constants';
+import { buildResultShareText, downloadResultPosterPng } from '../../lib/resultPoster';
 import {
   adminAdjustWalletBalance,
   adminDeleteLeaderboardEntry,
@@ -713,6 +716,37 @@ export const AdminKillTracker: React.FC<AdminKillTrackerProps> = ({
                 >
                   <Save className="w-4 h-4" />
                   {savingAll ? 'Saving...' : dirtyCount > 0 ? `Save All (${dirtyCount} changed)` : `Save All (${rows.length})`}
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedTournament || rows.length === 0}
+                  onClick={async () => {
+                    if (!selectedTournament) return;
+                    const txt = buildResultShareText(selectedTournament.title, selectedTournament.mode, rows);
+                    try {
+                      await navigator.clipboard.writeText(txt);
+                      onNotify('Result message copied! Paste directly in WhatsApp / Telegram.', 'success');
+                    } catch {
+                      onNotify('Copy failed.', 'error');
+                    }
+                  }}
+                  className="h-11 px-3.5 rounded-xl bg-zinc-900 border border-orange-500/40 hover:bg-orange-500/15 text-xs font-semibold text-orange-300 inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Copy Result
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedTournament || rows.length === 0}
+                  onClick={() => {
+                    if (!selectedTournament) return;
+                    downloadResultPosterPng(selectedTournament.title, selectedTournament.mode, rows);
+                    onNotify('Result poster PNG downloaded!', 'success');
+                  }}
+                  className="h-11 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-[#A3FF12]/50 text-xs font-semibold text-[#A3FF12] inline-flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <ImageDown className="w-3.5 h-3.5" />
+                  Poster PNG
                 </button>
               </div>
             </div>

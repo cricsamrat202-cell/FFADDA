@@ -158,10 +158,20 @@ export const MyMatchesView: React.FC<MyMatchesViewProps> = ({
                   className="bg-[#111115] border border-zinc-800 rounded-2xl p-4 space-y-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <p className="text-[11px] text-zinc-500">
-                        {reg.mode} · Slot #{reg.slotNumber} · {reg.status}
-                      </p>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-md bg-orange-500/20 border border-orange-500/40 font-mono font-bold text-orange-300 tabular-nums">
+                          SLOT #{reg.slotNumber}
+                        </span>
+                        <span className="text-zinc-400">
+                          {reg.mode} · {reg.status}
+                        </span>
+                        {reg.teamName && (
+                          <span className="text-[#A3FF12] font-semibold">
+                            Team: {reg.teamName}
+                          </span>
+                        )}
+                      </div>
                       <h3 className="text-xl font-display font-bold text-zinc-100 mt-0.5">
                         {reg.tournamentTitle}
                       </h3>
@@ -169,6 +179,18 @@ export const MyMatchesView: React.FC<MyMatchesViewProps> = ({
                         IGN: {reg.ign} · UID: {reg.freeFireUid}
                         {t ? ` · Starts ${formatDateTime(t.matchStartAt)} (${formatCountdown(t.matchStartAt, nowMs)})` : ''}
                       </p>
+                      {reg.teammates && reg.teammates.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {reg.teammates.map((m, idx) => (
+                            <span
+                              key={`${m.freeFireUid}_${idx}`}
+                              className="px-2 py-0.5 rounded-md bg-[#09090B] border border-zinc-800 text-[10px] text-zinc-300 font-mono"
+                            >
+                              {m.ign || `P${idx + 2}`}{m.freeFireUid ? ` (${m.freeFireUid})` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     {t && (
                       <button

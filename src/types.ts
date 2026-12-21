@@ -19,6 +19,7 @@ export type TransactionType =
   | 'prize_win'
   | 'referral_bonus'
   | 'signup_bonus'
+  | 'promo_bonus'
   | 'refund';
 
 export type SecurityCheckStatus =
@@ -88,6 +89,11 @@ export interface Tournament {
   updatedAt?: unknown;
 }
 
+export interface TeammateEntry {
+  ign: string;
+  freeFireUid: string;
+}
+
 export interface TournamentRegistration {
   id?: string;
   tournamentId: string;
@@ -97,6 +103,7 @@ export interface TournamentRegistration {
   ign: string;
   freeFireUid: string;
   teamName?: string;
+  teammates?: TeammateEntry[];
   entryFeePaid: number;
   slotNumber: number;
   status: 'Confirmed' | 'Cancelled';
@@ -121,6 +128,7 @@ export interface Wallet {
   reservedBalance: number;
   currency: 'INR';
   mode: 'DEMO' | 'LIVE';
+  lastPromoCode?: string;
   updatedAt?: unknown;
 }
 
@@ -305,6 +313,26 @@ export interface AdminRecord {
   grantedBy: string;
 }
 
+export interface PromoCode {
+  code: string;
+  amount: number;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  expiresAt?: string;
+  description?: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface BlacklistedUid {
+  freeFireUid: string;
+  reason: string;
+  bannedBy: string;
+  createdAt?: unknown;
+}
+
 export type AdminSection =
   | 'overview'
   | 'tournaments'
@@ -312,6 +340,8 @@ export type AdminSection =
   | 'payments'
   | 'players'
   | 'results'
+  | 'reports'
+  | 'promos'
   | 'broadcast'
   | 'support'
   | 'referrals'

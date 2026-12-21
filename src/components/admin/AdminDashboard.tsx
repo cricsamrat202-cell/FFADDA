@@ -31,6 +31,9 @@ import {
   Bell,
   Volume2,
   VolumeX,
+  BarChart3,
+  Tag,
+  RotateCcw,
 } from 'lucide-react';
 import { collection, doc, onSnapshot, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
@@ -71,6 +74,7 @@ import { compressQrToDataUrl } from '../../lib/imageUtils';
 import {
   adminAdjustWalletBalance,
   adminApproveReferralWithCredit,
+  adminCancelAndRefundTournament,
   deleteTournamentAdmin,
   loadAdminBundle,
   loadAdmins,
@@ -86,6 +90,8 @@ import { AdminSecurityCenter } from './AdminSecurityCenter';
 import { AdminKillTracker } from './AdminKillTracker';
 import { AdminBroadcastPanel } from './AdminBroadcastPanel';
 import { AdminTeamPanel } from './AdminTeamPanel';
+import { AdminProfitReport } from './AdminProfitReport';
+import { AdminPromoBlacklistPanel } from './AdminPromoBlacklistPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { ThemeSelector } from '../../lib/theme';
@@ -111,6 +117,8 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: React.ComponentT
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'payments', label: 'Payments (UPI)', icon: WalletIcon },
   { id: 'results', label: 'Kills & Results', icon: Crosshair },
+  { id: 'reports', label: 'Profit Report', icon: BarChart3 },
+  { id: 'promos', label: 'Promo & Blacklist', icon: Tag },
   { id: 'broadcast', label: 'Announcements & Notify', icon: BellRing },
   { id: 'tournaments', label: 'Tournaments', icon: Swords },
   { id: 'rooms', label: 'Room Access', icon: Lock },
@@ -185,6 +193,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Tournament edit & roster modal
   const [editingTournament, setEditingTournament] = useState<Tournament | null>(null);
+  const [confirmRefundTourneyId, setConfirmRefundTourneyId] = useState<string | null>(null);
+  const [refundBusyId, setRefundBusyId] = useState<string | null>(null);
   const [rosterModal, setRosterModal] = useState<{ id: string; title: string; items: TournamentRegistration[] } | null>(null);
   const [rosterSearch, setRosterSearch] = useState('');
   const [rosterConfirmBanUid, setRosterConfirmBanUid] = useState<string | null>(null);
@@ -1335,6 +1345,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <option key={s} value={s}>{s}</option>
                       ))}
                     </select>
+                    {t.status !== 'Cancelled' && (
+                      confirmRefundTourneyId === t.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={refundBusyId === t.id}
+                            onClick={async () => {
+                              setRefundBusyId(t.id);
+                              try {
+                                const res = await adminCancelAndRefundTournament(t);
+                                setConfirmRefundTourneyId(null);
+                                await Promise.all([refresh(), onPlatformRefresh()]);
+                                onNotify(
+                                  `Match cancelled. Auto-refunded ${res.refundedCount} player(s) (${formatCurrency(res.refundedTotal)}).`,
+                                  'success'
+                                );
+                              } catch (err) {
+                                onNotify(err instanceof Error ? err.message : 'Auto-refund failed.', 'error');
+                              } finally {
+                                setRefundBusyId(null);
+                              }
+                            }}
+                            className="h-8 px-2.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            {refundBusyId === t.id ? 'Refunding...' : 'Confirm Refund'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmRefundTourneyId(null)}
+                            className="h-8 px-2 rounded-lg bg-zinc-800 text-xs text-zinc-300 cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRefundTourneyId(t.id)}
+                          className="h-8 px-2.5 rounded-lg bg-amber-500/15 border border-amber-500/40 hover:bg-amber-500/25 text-xs font-semibold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
+                          title="Cancel match & refund entry fees to all confirmed players"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Cancel &amp; Refund
+                        </button>
+                      )
+                    )}
                     <button
                       type="button"
                       onClick={async () => {
@@ -1577,6 +1634,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onPlatformRefresh={onPlatformRefresh}
             onNotify={onNotify}
           />
+        )}
+
+        {section === 'reports' && (
+          <AdminProfitReport
+            transactions={transactions}
+            withdrawals={withdrawals}
+            leaderboards={leaderboards}
+            referrals={referrals}
+          />
+        )}
+
+        {section === 'promos' && (
+          <AdminPromoBlacklistPanel onNotify={onNotify} />
         )}
 
         {section === 'broadcast' && (
@@ -2272,6 +2342,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </div>
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
                             <span className="font-mono text-[#A3FF12]">FF ID: {r.freeFireUid}</span>
+                            {r.teamName && (
+                              <span className="text-orange-300 font-medium">Team: {r.teamName}</span>
+                            )}
+                            {r.teammates && r.teammates.length > 0 && (
+                              <span className="text-zinc-400 font-mono text-[10px]">
+                                Squad: {r.teammates.map((m) => `${m.ign || 'P'}${m.freeFireUid ? `(${m.freeFireUid})` : ''}`).join(', ')}
+                              </span>
+                            )}
                             {r.freeFireUid && (
                               <button
                                 type="button"

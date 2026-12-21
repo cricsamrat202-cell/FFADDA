@@ -158,8 +158,8 @@ export const FAQ_ITEMS = [
     a: 'Credentials appear inside My Matches once the organizer publishes them. Only confirmed players can read them.',
   },
   {
-    q: 'Is real money enabled?',
-    a: 'No. Wallet operates in Demo Mode until legal compliance, age checks, and gateway verification are completed.',
+    q: 'How do payments and prizes work?',
+    a: 'Add balance using the official UPI / QR code and submit your UTR number. After admin verification, balance is credited to your wallet and prizes can be withdrawn to your UPI or bank account.',
   },
   {
     q: 'How are deposits and withdrawals verified?',

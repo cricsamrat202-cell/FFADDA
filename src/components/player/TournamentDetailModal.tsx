@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { X, Clock, Users, Shield, Lock, Copy, Check, AlertTriangle, Trophy, Ban } from 'lucide-react';
-import type { MatchRoom, PublicProfile, Tournament, Wallet } from '../../types';
+import { X, Clock, Users, Shield, Lock, Copy, Check, Trophy, Ban } from 'lucide-react';
+import type { MatchRoom, PublicProfile, TeammateEntry, Tournament, Wallet } from '../../types';
 import { formatCountdown, formatCurrency, formatDateTime } from '../../lib/constants';
 import {
   cancelTournamentRegistration,
@@ -43,6 +43,11 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
   onNotify,
 }) => {
   const [teamName, setTeamName] = useState('');
+  const [teammates, setTeammates] = useState<TeammateEntry[]>([
+    { ign: '', freeFireUid: '' },
+    { ign: '', freeFireUid: '' },
+    { ign: '', freeFireUid: '' },
+  ]);
   const [busy, setBusy] = useState(false);
   const [room, setRoom] = useState<MatchRoom | null>(null);
   const [roomChecked, setRoomChecked] = useState(false);
@@ -52,6 +57,11 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
     setRoom(null);
     setRoomChecked(false);
     setTeamName('');
+    setTeammates([
+      { ign: '', freeFireUid: '' },
+      { ign: '', freeFireUid: '' },
+      { ign: '', freeFireUid: '' },
+    ]);
     if (tournament && isRegistered) {
       fetchRoomCredentials(tournament.id).then((res) => {
         setRoom(res);
@@ -90,7 +100,9 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
     }
     setBusy(true);
     try {
-      await registerForTournament(tournament, profile, teamName, wallet);
+      const neededTeammates = teamMode === 'Duo' ? 1 : teamMode === 'Squad' ? 3 : 0;
+      const selectedTeammates = teammates.slice(0, neededTeammates);
+      await registerForTournament(tournament, profile, teamName, wallet, selectedTeammates);
       await onRefresh();
       onNotify(`Registered for ${tournament.title}!`, 'success');
       onClose();
@@ -327,17 +339,52 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
           {!isRegistered && tournament.status === 'Upcoming' && available > 0 && (
             <div className="space-y-3 pt-1">
               {teamMode !== 'Solo' && (
-                <label className="block space-y-1">
-                  <span className="text-xs text-zinc-400">{teamMode} Team Name (optional)</span>
-                  <input
-                    type="text"
-                    value={teamName}
-                    maxLength={60}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="e.g. Phoenix Esports"
-                    className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-sm text-zinc-100"
-                  />
-                </label>
+                <div className="space-y-2.5 rounded-xl bg-[#09090B] border border-zinc-800 p-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs text-zinc-400">{teamMode} Team Name (optional)</span>
+                    <input
+                      type="text"
+                      value={teamName}
+                      maxLength={60}
+                      onChange={(e) => setTeamName(e.target.value)}
+                      placeholder="e.g. Phoenix Esports"
+                      className="w-full h-9 px-3 rounded-lg bg-[#111115] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs text-zinc-100"
+                    />
+                  </label>
+
+                  <div className="space-y-2">
+                    <p className="text-[11px] font-semibold text-zinc-300">
+                      Teammate Details ({teamMode === 'Duo' ? '1 Player' : 'Up to 3 Players'}, optional)
+                    </p>
+                    {Array.from({ length: teamMode === 'Duo' ? 1 : 3 }).map((_, idx) => (
+                      <div key={idx} className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={teammates[idx]?.ign || ''}
+                          maxLength={40}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTeammates((prev) => prev.map((m, i) => (i === idx ? { ...m, ign: val } : m)));
+                          }}
+                          placeholder={`Player ${idx + 2} IGN`}
+                          className="w-full h-9 px-2.5 rounded-lg bg-[#111115] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs text-zinc-100"
+                        />
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={teammates[idx]?.freeFireUid || ''}
+                          maxLength={20}
+                          onChange={(e) => {
+                            const val = e.target.value.replace(/\D/g, '');
+                            setTeammates((prev) => prev.map((m, i) => (i === idx ? { ...m, freeFireUid: val } : m)));
+                          }}
+                          placeholder={`Player ${idx + 2} FF UID`}
+                          className="w-full h-9 px-2.5 rounded-lg bg-[#111115] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs font-mono text-zinc-100"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
               )}
 
               {profile && (
@@ -363,9 +410,9 @@ export const TournamentDetailModal: React.FC<TournamentDetailModalProps> = ({
               )}
 
               {tournament.entryType === 'Paid' && (
-                <p className="text-xs text-amber-300 flex items-center gap-1.5">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  Paid entries operate strictly in Demo Wallet Mode until legal compliance checks are completed.
+                <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-[#A3FF12] shrink-0" />
+                  Entry fee deducts from your Available Wallet balance. Auto-refunded if the match is cancelled.
                 </p>
               )}
 
