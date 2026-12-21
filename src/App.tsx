@@ -945,6 +945,7 @@ function AppContent() {
               signedIn={Boolean(fbUser)}
               profile={profile}
               privateUser={privateUser}
+              wallet={wallet}
               isAdmin={isAdmin}
               unreadNotifications={unreadNotifications}
               accountLoading={accountLoading}

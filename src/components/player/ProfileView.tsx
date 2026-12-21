@@ -16,6 +16,7 @@ import {
   Trash2,
   X,
   Send,
+  Tag,
 } from 'lucide-react';
 import {
   signOut,
@@ -26,18 +27,19 @@ import {
   reauthenticateWithPopup,
 } from 'firebase/auth';
 import { auth } from '../../firebase';
-import type { PrivateUser, PublicProfile, SubView } from '../../types';
+import type { PrivateUser, PublicProfile, SubView, Wallet } from '../../types';
 import { ASSETS, DEFAULT_TELEGRAM_GROUP_URL, formatDateTime } from '../../lib/constants';
-import { deleteMyAccountData, updateProfileInfo } from '../../lib/firestoreService';
+import { deleteMyAccountData, redeemPromoCode, updateProfileInfo } from '../../lib/firestoreService';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
-import { LanguageSelector, useLanguage } from '../../lib/i18n';
+import { useLanguage } from '../../lib/i18n';
 import { ThemeSelector } from '../../lib/theme';
 
 interface ProfileViewProps {
   signedIn: boolean;
   profile: PublicProfile | null;
   privateUser: PrivateUser | null;
+  wallet?: Wallet | null;
   isAdmin: boolean;
   unreadNotifications: number;
   onRequireAuth: () => void;
@@ -52,6 +54,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   signedIn,
   profile,
   privateUser,
+  wallet = null,
   isAdmin,
   unreadNotifications,
   onRequireAuth,
@@ -77,6 +80,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [promoBusy, setPromoBusy] = useState(false);
 
   const currentAuthUser = auth.currentUser;
   const providerIds = currentAuthUser?.providerData.map((p) => p.providerId) || [];
@@ -109,6 +114,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setTimeout(() => setCopiedUid(false), 1800);
     } catch {
       onNotify('Copy failed. Please copy manually.', 'error');
+    }
+  };
+
+  const handleRedeemPromo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile || !wallet) {
+      onRequireAuth();
+      return;
+    }
+    if (!promoCode.trim()) return;
+    setPromoBusy(true);
+    try {
+      const bonus = await redeemPromoCode(profile, wallet, promoCode);
+      setPromoCode('');
+      await onRefresh();
+      onNotify(`Promo applied! +₹${bonus} added to your wallet.`, 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Invalid promo code.', 'error');
+    } finally {
+      setPromoBusy(false);
     }
   };
 
@@ -233,7 +258,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </button>
         </div>
 
-        <LanguageSelector />
         <ThemeSelector />
 
         <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
@@ -250,12 +274,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
           <button
             type="button"
+            onClick={onRequireAuth}
+            className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-3">
+              <Tag className="w-4 h-4 text-[#A3FF12]" />
+              Promo Code
+            </span>
+            <ChevronRight className="w-4 h-4 text-zinc-500" />
+          </button>
+          <button
+            type="button"
             onClick={() => onOpenSubView('leaderboard')}
             className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-3">
               <Trophy className="w-4 h-4 text-orange-400" />
-              {t('menu_leaderboard')}
+              Results
             </span>
             <ChevronRight className="w-4 h-4 text-zinc-500" />
           </button>
@@ -326,7 +361,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           )}
         </div>
 
-        <LanguageSelector />
+        <ThemeSelector />
 
         {isAdmin && (
           <button
@@ -572,7 +607,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </button>
       )}
 
-      <LanguageSelector />
+      <form
+        onSubmit={handleRedeemPromo}
+        className="flex items-center gap-2 rounded-xl border border-zinc-800 bg-[#111115] px-3 py-2.5"
+      >
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-200 shrink-0">
+          <Tag className="w-3.5 h-3.5 text-[#A3FF12]" />
+          Promo Code
+        </span>
+        <input
+          type="text"
+          value={promoCode}
+          maxLength={24}
+          onChange={(e) => setPromoCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+          placeholder="Enter code"
+          className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none text-xs font-mono uppercase text-zinc-100"
+        />
+        <button
+          type="submit"
+          disabled={promoBusy || !promoCode.trim()}
+          className="h-8 px-3.5 rounded-lg bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          {promoBusy ? '...' : 'Apply'}
+        </button>
+      </form>
+
       <ThemeSelector />
 
       <div className="bg-[#111115] border border-orange-500/30 rounded-2xl p-4 flex items-center justify-between gap-3">
@@ -588,7 +647,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
         {[
-          { view: 'leaderboard' as const, label: t('menu_leaderboard'), sub: 'Official points & winners', icon: Trophy },
+          { view: 'leaderboard' as const, label: 'Results', sub: 'Match winners & rankings', icon: Trophy },
           { view: 'referrals' as const, label: t('menu_referrals'), sub: `Code: ${profile.referralCode}`, icon: Gift },
           {
             view: 'notifications' as const,
