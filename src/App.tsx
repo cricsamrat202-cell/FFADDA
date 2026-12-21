@@ -19,6 +19,7 @@ import {
   getEffectiveSignupBonus,
   invalidatePublicCache,
   isUserAdminEmail,
+  loadBanners,
   loadPlatformConfig,
   loadPlayerData,
   loadPublicLeaderboard,
@@ -26,6 +27,7 @@ import {
 } from './lib/firestoreService';
 import type {
   AppNotification,
+  BannerSlideItem,
   LeaderboardEntry,
   PlatformConfig,
   PlayerTab,
@@ -207,6 +209,7 @@ function AppContent() {
 
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [banners, setBanners] = useState<BannerSlideItem[]>([]);
   const [config, setConfig] = useState<PlatformConfig>(INITIAL_CONFIG);
 
   const [registrations, setRegistrations] = useState<TournamentRegistration[]>([]);
@@ -227,14 +230,16 @@ function AppContent() {
   const refreshPublic = useCallback(async (force = false) => {
     try {
       if (force) invalidatePublicCache();
-      const [tList, lbList, cfg] = await Promise.all([
+      const [tList, lbList, cfg, bList] = await Promise.all([
         loadTournaments(force),
         loadPublicLeaderboard(force),
         loadPlatformConfig(force),
+        loadBanners(force),
       ]);
       setTournaments(tList);
       setLeaderboard(lbList);
       setConfig(cfg);
+      setBanners(bList);
     } catch {
       // Keep UI responsive while offline or initializing
     }
@@ -967,6 +972,7 @@ function AppContent() {
               config={config}
               tournaments={tournaments}
               leaderboard={leaderboard}
+              banners={banners}
               registeredIds={registeredIds}
               nowMs={nowMs}
               onSelectTournament={setSelectedTournament}

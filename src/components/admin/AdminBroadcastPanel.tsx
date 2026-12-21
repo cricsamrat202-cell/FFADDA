@@ -1,9 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { BellRing, Send, Info, Megaphone, Upload, Trash2, Radio, Save } from 'lucide-react';
-import type { AppNotification, PlatformConfig, PrivateUser } from '../../types';
+import { BellRing, Send, Info, Megaphone, Upload, Trash2, Radio, Save, ImagePlus, Plus } from 'lucide-react';
+import type { AppNotification, BannerSlideItem, PlatformConfig, PrivateUser } from '../../types';
 import { ASSETS } from '../../lib/constants';
 import { compressBannerToDataUrl } from '../../lib/imageUtils';
-import { adminBroadcastNotification, saveHomeAnnouncement, saveHomeTicker } from '../../lib/firestoreService';
+import {
+  addBannerPhoto,
+  adminBroadcastNotification,
+  deleteBannerPhoto,
+  loadBanners,
+  saveHomeAnnouncement,
+  saveHomeTicker,
+} from '../../lib/firestoreService';
 
 interface AdminBroadcastPanelProps {
   config: PlatformConfig;
@@ -62,11 +69,25 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   const [annUploading, setAnnUploading] = useState(false);
   const [annSaving, setAnnSaving] = useState(false);
 
+  const [bannerList, setBannerList] = useState<BannerSlideItem[]>([]);
+  const [bannerTitle, setBannerTitle] = useState('');
+  const [bannerUploading, setBannerUploading] = useState(false);
+  const [deletingBannerId, setDeletingBannerId] = useState<string | null>(null);
+
   const [title, setTitle] = useState('');
   const [message, setMessage] = useState('');
   const [category, setCategory] = useState<AppNotification['category']>('match');
   const [sending, setSending] = useState(false);
   const [lastResult, setLastResult] = useState<string>('');
+
+  const refreshBannerList = async (force = false) => {
+    const items = await loadBanners(force);
+    setBannerList(items);
+  };
+
+  useEffect(() => {
+    void refreshBannerList(true);
+  }, []);
 
   useEffect(() => {
     setTickerEnabled(config.tickerEnabled !== false);
@@ -120,6 +141,53 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
       onNotify(err instanceof Error ? err.message : 'Could not update notice bar.', 'error');
     } finally {
       setTickerSaving(false);
+    }
+  };
+
+  const handleAddBannerPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    if (bannerList.length >= 8) {
+      onNotify('Maximum 8 scrolling banner photos allowed. Delete one first.', 'error');
+      e.target.value = '';
+      return;
+    }
+    setBannerUploading(true);
+    try {
+      const remaining = Math.max(0, 8 - bannerList.length);
+      const selected = files.slice(0, remaining);
+      let nextOrder = bannerList.reduce((max, b) => Math.max(max, b.order), 0) + 1;
+      for (const file of selected) {
+        const compressed = await compressBannerToDataUrl(file);
+        await addBannerPhoto(compressed, bannerTitle || file.name.replace(/\.[^.]+$/, ''), nextOrder);
+        nextOrder += 1;
+      }
+      setBannerTitle('');
+      await Promise.all([refreshBannerList(true), onPlatformRefresh()]);
+      onNotify(
+        selected.length > 1
+          ? `${selected.length} photos added to Live Scrolling Banner!`
+          : 'Photo added to Live Scrolling Banner!',
+        'success'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not add banner photo.', 'error');
+    } finally {
+      setBannerUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDeleteBannerPhoto = async (id: string) => {
+    setDeletingBannerId(id);
+    try {
+      await deleteBannerPhoto(id);
+      await Promise.all([refreshBannerList(true), onPlatformRefresh()]);
+      onNotify('Banner photo removed.', 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not remove banner photo.', 'error');
+    } finally {
+      setDeletingBannerId(null);
     }
   };
 
@@ -417,6 +485,94 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
             </div>
           </div>
         </form>
+
+        {/* Extra Photos for Live Scrolling Banner Carousel */}
+        <div className="pt-5 border-t border-zinc-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs text-[#A3FF12] font-semibold uppercase tracking-wider flex items-center gap-1.5">
+                <ImagePlus className="w-3.5 h-3.5" />
+                Extra Scrolling Slides ({bannerList.length}/8)
+              </p>
+              <h3 className="text-xl font-display font-bold text-zinc-100">
+                Add Photos to Live Scrolling Banner
+              </h3>
+              <p className="text-xs text-zinc-400">
+                এখান থেকে আরও ছবি add করলে ওপরের Live Scrolling Banner-এ একের পর এক সব ছবি slide করবে।
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              maxLength={100}
+              value={bannerTitle}
+              onChange={(e) => setBannerTitle(e.target.value)}
+              placeholder="Optional photo label (e.g. Weekend Offer)"
+              className="flex-1 min-w-[180px] h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-[#A3FF12] focus:outline-none text-xs text-zinc-100"
+            />
+            <label
+              className={`h-10 px-4 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 ${
+                bannerUploading || bannerList.length >= 8 ? 'opacity-50 pointer-events-none' : ''
+              }`}
+            >
+              <Plus className="w-4 h-4" />
+              {bannerUploading ? 'Adding Photo...' : 'Add Photo'}
+              <input
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleAddBannerPhotos}
+                disabled={bannerUploading || bannerList.length >= 8}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {bannerList.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-zinc-800 bg-[#09090B] p-5 text-center text-xs text-zinc-500">
+              এখনো কোনো অতিরিক্ত ছবি add করা হয়নি। <b>Add Photo</b> বাটনে ট্যাপ করে ১ বা একাধিক ছবি যোগ করুন।
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {bannerList.map((b, idx) => (
+                <div
+                  key={b.id}
+                  className="rounded-xl border border-zinc-800 bg-[#09090B] overflow-hidden flex flex-col"
+                >
+                  <div className="relative h-28 bg-zinc-950 flex items-center justify-center overflow-hidden">
+                    <img
+                      src={b.imageUrl}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover blur-xl scale-125 opacity-50 pointer-events-none"
+                    />
+                    <img
+                      src={b.imageUrl}
+                      alt={b.title || `Banner ${idx + 1}`}
+                      className="relative z-10 w-full h-full object-contain"
+                    />
+                    <span className="absolute top-2 left-2 z-20 px-2 py-0.5 rounded-md bg-black/75 border border-white/15 text-[10px] font-mono font-bold text-[#A3FF12]">
+                      #{idx + 1}
+                    </span>
+                  </div>
+                  <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-zinc-800">
+                    <p className="text-xs text-zinc-300 truncate">{b.title || `Banner Photo ${idx + 1}`}</p>
+                    <button
+                      type="button"
+                      disabled={deletingBannerId === b.id}
+                      onClick={() => void handleDeleteBannerPhoto(b.id)}
+                      className="h-7 px-2 rounded-lg bg-red-500/15 border border-red-500/35 hover:bg-red-500/25 text-[11px] font-semibold text-red-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      {deletingBannerId === b.id ? '...' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       <div className="space-y-6">

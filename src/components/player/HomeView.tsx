@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Megaphone, Trophy, Wallet as WalletIcon } from 'lucide-react';
-import type { LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
+import type { BannerSlideItem, LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
 import { ASSETS, formatCurrency } from '../../lib/constants';
 import { SafeImage } from '../SafeImage';
 import { TournamentCard } from './TournamentCard';
@@ -10,6 +10,7 @@ interface HomeViewProps {
   config: PlatformConfig;
   tournaments: Tournament[];
   leaderboard: LeaderboardEntry[];
+  banners?: BannerSlideItem[];
   registeredIds: Set<string>;
   nowMs: number;
   onSelectTournament: (t: Tournament) => void;
@@ -21,6 +22,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   config,
   tournaments,
   leaderboard,
+  banners = [],
   registeredIds,
   nowMs,
   onSelectTournament,
@@ -72,16 +74,26 @@ export const HomeView: React.FC<HomeViewProps> = ({
     const list: BannerSlide[] = [
       { kind: 'announcement', key: 'ann', image: announcementPhoto, title: announcementTitle },
     ];
+    banners.forEach((b) => {
+      if (b.imageUrl) {
+        list.push({
+          kind: 'announcement',
+          key: `banner_${b.id}`,
+          image: b.imageUrl,
+          title: b.title || 'FF ADDA',
+        });
+      }
+    });
     const featuredMatches = [...liveList, ...upcomingList].slice(0, 4);
     if (featuredMatches.length > 0) {
       featuredMatches.forEach((match) => {
         list.push({ kind: 'tournament', key: `t_${match.id}`, tournament: match });
       });
-    } else {
+    } else if (banners.length === 0) {
       list.push({ kind: 'promo', key: 'promo_default' });
     }
     return list;
-  }, [announcementPhoto, announcementTitle, liveList, upcomingList]);
+  }, [announcementPhoto, announcementTitle, banners, liveList, upcomingList]);
 
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);

@@ -336,6 +336,14 @@ export interface BlacklistedUid {
   createdAt?: unknown;
 }
 
+export interface BannerSlideItem {
+  id: string;
+  title: string;
+  imageUrl: string;
+  order: number;
+  createdAt?: unknown;
+}
+
 export type AdminSection =
   | 'overview'
   | 'tournaments'

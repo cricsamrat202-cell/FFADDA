@@ -887,5 +887,21 @@ service cloud.firestore {
         && incoming().createdAt == request.time;
       allow delete: if isAdmin() && ffUid.matches('^[0-9]{5,20}$');
     }
+
+    // Multi-Photo Live Scrolling Banner Slides (public read, Admin write)
+    function isValidBannerItem(d) {
+      return d.keys().hasAll(['title', 'imageUrl', 'order', 'createdAt'])
+        && d.keys().hasOnly(['title', 'imageUrl', 'order', 'createdAt'])
+        && d.title is string && d.title.size() <= 100
+        && isSafeProofImage(d.imageUrl) && d.imageUrl.size() > 0
+        && d.order is number && d.order >= 0 && d.order <= 1000
+        && isTimestampOrString(d.createdAt);
+    }
+    match /banners/{bannerId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin() && isValidId(bannerId) && isValidBannerItem(incoming())
+        && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
   }
 }

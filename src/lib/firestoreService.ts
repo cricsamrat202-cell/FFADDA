@@ -35,6 +35,7 @@ import {
 import type {
   AdminRecord,
   AppNotification,
+  BannerSlideItem,
   BlacklistedUid,
   LeaderboardEntry,
   MatchRoom,
@@ -68,12 +69,14 @@ const publicCache: {
   tournaments?: { data: Tournament[]; expiresAt: number };
   leaderboard?: { data: LeaderboardEntry[]; expiresAt: number };
   config?: { data: PlatformConfig; expiresAt: number };
+  banners?: { data: BannerSlideItem[]; expiresAt: number };
 } = {};
 
 export function invalidatePublicCache(): void {
   delete publicCache.tournaments;
   delete publicCache.leaderboard;
   delete publicCache.config;
+  delete publicCache.banners;
 }
 
 export function getEffectiveSignupBonus(config?: Partial<PlatformConfig> | null): number {
@@ -2254,3 +2257,60 @@ export async function adminCancelAndRefundTournament(
 
   return { refundedCount, refundedTotal };
 }
+
+export async function loadBanners(forceRefresh = false): Promise<BannerSlideItem[]> {
+  if (!forceRefresh && publicCache.banners && Date.now() < publicCache.banners.expiresAt) {
+    return publicCache.banners.data;
+  }
+  try {
+    const q = query(collection(db, 'banners'), orderBy('order', 'asc'), limit(10));
+    const snap = await getDocs(q);
+    const list: BannerSlideItem[] = snap.docs.map((d) => {
+      const data = d.data() as Omit<BannerSlideItem, 'id'>;
+      return {
+        id: d.id,
+        title: String(data.title || ''),
+        imageUrl: String(data.imageUrl || ''),
+        order: Number(data.order) || 0,
+        createdAt: data.createdAt,
+      };
+    });
+    publicCache.banners = { data: list, expiresAt: Date.now() + 30_000 };
+    return list;
+  } catch {
+    return publicCache.banners?.data ?? [];
+  }
+}
+
+export async function addBannerPhoto(
+  imageUrl: string,
+  title = '',
+  order = 0
+): Promise<BannerSlideItem> {
+  const cleanImg = imageUrl.trim();
+  const isValidImg =
+    (cleanImg.length > 0 && cleanImg.length <= 500 && (cleanImg.startsWith('https://') || cleanImg.startsWith('/assets/'))) ||
+    (cleanImg.length <= 450000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(cleanImg));
+  if (!isValidImg) {
+    throw new Error('Invalid banner photo. Please upload a JPG, PNG, or WebP image.');
+  }
+  const cleanTitle = title.trim().slice(0, 100);
+  const safeOrder = Math.max(0, Math.min(1000, Math.round(Number(order) || 0)));
+  const id = `b_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  await setDoc(doc(db, 'banners', id), {
+    title: cleanTitle,
+    imageUrl: cleanImg,
+    order: safeOrder,
+    createdAt: serverTimestamp(),
+  });
+  invalidatePublicCache();
+  await logAudit('config_action', 'Added Scrolling Banner Photo', id, cleanTitle || 'Banner photo added');
+  return { id, title: cleanTitle, imageUrl: cleanImg, order: safeOrder };
+}
+
+export async function deleteBannerPhoto(bannerId: string): Promise<void> {
+  await deleteDoc(doc(db, 'banners', bannerId));
+  invalidatePublicCache();
+  await logAudit('config_action', 'Deleted Scrolling Banner Photo', bannerId, `Removed banner ${bannerId}`);
+}
+
