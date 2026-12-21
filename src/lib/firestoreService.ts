@@ -752,66 +752,73 @@ export async function adminReviewDeposit(
       'wallet'
     );
 
-    // Auto 1-time Referral Bonus: when referred friend completes ₹20+ approved deposit, credit referrer ₹5 once!
+    // Auto 1-time Referral Bonus: respects Admin referralEnabled, referralMinDeposit & referralRewardAmount!
     if (
       newStatus === 'Approved' &&
       tx.status !== 'Approved' &&
-      tx.status !== 'Paid' &&
-      tx.amount >= REFERRAL_MIN_DEPOSIT
+      tx.status !== 'Paid'
     ) {
       try {
-        const refDocRef = doc(db, 'referrals', `ref_${tx.userId}`);
-        const refSnap = await getDoc(refDocRef);
-        if (refSnap.exists()) {
-          const referral = { id: refSnap.id, ...(refSnap.data() as Omit<ReferralRecord, 'id'>) };
-          if (referral.status === 'Pending') {
-            let reward = DEFAULT_REFERRAL_REWARD;
-            try {
-              const cfgSnap = await getDoc(doc(db, 'app_config', 'platform'));
-              if (cfgSnap.exists()) {
-                const cfgAmt = Number((cfgSnap.data() as PlatformConfig).referralRewardAmount);
-                if (Number.isFinite(cfgAmt) && cfgAmt > 0) reward = cfgAmt;
-              }
-            } catch {
-              // use default ₹5
+        let minReqDeposit = REFERRAL_MIN_DEPOSIT;
+        let reward = DEFAULT_REFERRAL_REWARD;
+        let refActive = true;
+        try {
+          const cfgSnap = await getDoc(doc(db, 'app_config', 'platform'));
+          if (cfgSnap.exists()) {
+            const cfgData = cfgSnap.data() as PlatformConfig;
+            if (cfgData.referralEnabled === false) refActive = false;
+            const cfgAmt = Number(cfgData.referralRewardAmount);
+            if (Number.isFinite(cfgAmt) && cfgAmt > 0) reward = cfgAmt;
+            const cfgMin = Number(cfgData.referralMinDeposit);
+            if (Number.isFinite(cfgMin) && cfgMin >= 1) minReqDeposit = cfgMin;
+          }
+        } catch {
+          // fallback to defaults
+        }
+        if (refActive && reward > 0 && tx.amount >= minReqDeposit) {
+          const refDocRef = doc(db, 'referrals', `ref_${tx.userId}`);
+          const refSnap = await getDoc(refDocRef);
+          if (refSnap.exists()) {
+            const referral = { id: refSnap.id, ...(refSnap.data() as Omit<ReferralRecord, 'id'>) };
+            if (referral.status === 'Pending') {
+              const refBatch = writeBatch(db);
+              refBatch.update(refDocRef, {
+                status: 'Paid',
+                rewardAmount: reward,
+              });
+              refBatch.update(doc(db, 'wallets', referral.referrerId), {
+                availableBalance: increment(reward),
+                updatedAt: serverTimestamp(),
+              });
+              const bonusTxId = `refb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+              refBatch.set(doc(db, 'transactions', bonusTxId), {
+                userId: referral.referrerId,
+                userIgn: referral.referredIgn.slice(0, 40),
+                type: 'referral_bonus',
+                amount: reward,
+                status: 'Paid',
+                paymentMethod: 'Referral Bonus',
+                utrOrRef: `REF_${referral.referralCode}_${tx.userId.slice(0, 5)}`,
+                remarks: `1-time ₹${reward} referral bonus: ${referral.referredIgn} deposited ₹${tx.amount} (₹${minReqDeposit}+)`,
+                walletMode: tx.walletMode || 'LIVE',
+                reviewedBy: admin.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+              await refBatch.commit();
+              await sendUserNotification(
+                referral.referrerId,
+                `Referral Bonus ₹${reward} Credited!`,
+                `Your friend ${referral.referredIgn} completed a ₹${minReqDeposit}+ deposit. ₹${reward} (1-time bonus) added to your wallet!`,
+                'wallet'
+              );
+              await logAudit(
+                'payment_action',
+                'Auto Referral Bonus Paid',
+                referral.id,
+                `Auto-credited ₹${reward} (1-time) to ${referral.referrerId} after ${referral.referredIgn} deposited ₹${tx.amount}.`
+              );
             }
-            const refBatch = writeBatch(db);
-            refBatch.update(refDocRef, {
-              status: 'Paid',
-              rewardAmount: reward,
-            });
-            refBatch.update(doc(db, 'wallets', referral.referrerId), {
-              availableBalance: increment(reward),
-              updatedAt: serverTimestamp(),
-            });
-            const bonusTxId = `refb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-            refBatch.set(doc(db, 'transactions', bonusTxId), {
-              userId: referral.referrerId,
-              userIgn: referral.referredIgn.slice(0, 40),
-              type: 'referral_bonus',
-              amount: reward,
-              status: 'Paid',
-              paymentMethod: 'Referral Bonus',
-              utrOrRef: `REF_${referral.referralCode}_${tx.userId.slice(0, 5)}`,
-              remarks: `1-time ₹${reward} referral bonus: ${referral.referredIgn} deposited ₹${tx.amount} (₹${REFERRAL_MIN_DEPOSIT}+)`,
-              walletMode: tx.walletMode || 'LIVE',
-              reviewedBy: admin.uid,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-            await refBatch.commit();
-            await sendUserNotification(
-              referral.referrerId,
-              `Referral Bonus ₹${reward} Credited!`,
-              `Your friend ${referral.referredIgn} completed a ₹${REFERRAL_MIN_DEPOSIT}+ deposit. ₹${reward} (1-time bonus) added to your wallet!`,
-              'wallet'
-            );
-            await logAudit(
-              'payment_action',
-              'Auto Referral Bonus Paid',
-              referral.id,
-              `Auto-credited ₹${reward} (1-time) to ${referral.referrerId} after ${referral.referredIgn} deposited ₹${tx.amount}.`
-            );
           }
         }
       } catch {
@@ -964,6 +971,14 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
   const maxDeposit = Math.max(10, Math.min(500000, Math.max(minDeposit, Number(config.maxDeposit) || 50000)));
   const minWithdrawal = Math.max(1, Math.min(100000, Number(config.minWithdrawal) || 50));
   const referralRewardAmount = Math.max(0, Math.min(5000, Number(config.referralRewardAmount) || 0));
+  const referralMinDeposit = Math.max(
+    1,
+    Math.min(100000, Math.round(Number(config.referralMinDeposit ?? REFERRAL_MIN_DEPOSIT) || REFERRAL_MIN_DEPOSIT))
+  );
+  const referralMaxBonus = Math.max(
+    0,
+    Math.min(100000, Math.round(Number(config.referralMaxBonus ?? 500) || 0))
+  );
   const signupBonusAmount = Math.max(
     0,
     Math.min(500, Math.round(Number(config.signupBonusAmount ?? SIGNUP_BONUS_AMOUNT) || 0))
@@ -983,6 +998,9 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
     whatsappNumber: safeWhatsappNumber,
     whatsappDefaultMessage: String(config.whatsappDefaultMessage ?? DEFAULT_WHATSAPP_MESSAGE).trim().slice(0, 300),
     referralRewardAmount,
+    referralEnabled: config.referralEnabled ?? true,
+    referralMinDeposit,
+    referralMaxBonus,
     signupBonusEnabled: config.signupBonusEnabled ?? true,
     signupBonusAmount,
     paidTournamentsEnabled: Boolean(config.paidTournamentsEnabled),
@@ -1147,6 +1165,14 @@ export async function recordReferralByCode(
   if (!code) throw new Error('Enter a valid referral code.');
   if (code === profile.referralCode) {
     throw new Error('You cannot use your own referral code.');
+  }
+  try {
+    const cfgSnap = await getDoc(doc(db, 'app_config', 'platform'));
+    if (cfgSnap.exists() && (cfgSnap.data() as PlatformConfig).referralEnabled === false) {
+      throw new Error('Referral program is temporarily paused by Admin.');
+    }
+  } catch (e) {
+    if (e instanceof Error && /paused/i.test(e.message)) throw e;
   }
 
   const q = query(collection(db, 'public_profiles'), where('referralCode', '==', code), limit(1));

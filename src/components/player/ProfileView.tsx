@@ -42,6 +42,7 @@ interface ProfileViewProps {
   wallet?: Wallet | null;
   isAdmin: boolean;
   unreadNotifications: number;
+  referralMaxBonus?: number;
   onRequireAuth: () => void;
   onOpenSubView: (view: SubView) => void;
   onRefresh: () => Promise<void>;
@@ -57,6 +58,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   wallet = null,
   isAdmin,
   unreadNotifications,
+  referralMaxBonus = 500,
   onRequireAuth,
   onOpenSubView,
   onRefresh,
@@ -648,7 +650,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
         {[
           { view: 'leaderboard' as const, label: 'Results', sub: 'Match winners & rankings', icon: Trophy },
-          { view: 'referrals' as const, label: t('menu_referrals'), sub: `Code: ${profile.referralCode}`, icon: Gift },
+          {
+            view: 'referrals' as const,
+            label: `${t('menu_referrals')} · Up to ₹${referralMaxBonus}`,
+            sub: `Earn up to ₹${referralMaxBonus} · Code: ${profile.referralCode}`,
+            icon: Gift,
+          },
           {
             view: 'notifications' as const,
             label: t('menu_notifications'),

@@ -274,6 +274,9 @@ export interface PlatformConfig {
   whatsappNumber: string;
   whatsappDefaultMessage: string;
   referralRewardAmount: number;
+  referralEnabled?: boolean;
+  referralMinDeposit?: number;
+  referralMaxBonus?: number;
   signupBonusEnabled?: boolean;
   signupBonusAmount?: number;
   paidTournamentsEnabled: boolean;

@@ -1733,41 +1733,185 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         )}
 
-        {section === 'referrals' && (
-          <div className="space-y-4">
-            <h2 className="text-3xl font-display font-bold text-zinc-100">Referral Rule &amp; Approvals</h2>
-            <div className="rounded-2xl bg-orange-500/10 border border-orange-500/35 p-4 text-xs text-orange-200 leading-relaxed">
-              <strong>Auto 1-Time Rule Active:</strong> When a referred friend completes an approved deposit of{' '}
-              <strong>{formatCurrency(REFERRAL_MIN_DEPOSIT)}+</strong>, the referrer automatically receives{' '}
-              <strong>{formatCurrency(cfgDraft.referralRewardAmount || 5)}</strong> once (1-time per friend). You can also manually approve/reject below.
-            </div>
-            {referrals.length === 0 ? (
-              <p className="text-xs text-zinc-500">No referrals recorded yet.</p>
-            ) : (
-              referrals.map((r) => {
-                const depTotal = approvedDepositByUid.get(r.referredId) || 0;
-                const eligible = depTotal >= REFERRAL_MIN_DEPOSIT;
-                return (
-                  <div key={r.id} className="bg-[#111115] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <p className="text-zinc-100">
-                        <strong>{r.referredIgn}</strong> used code{' '}
-                        <strong className="font-mono text-[#A3FF12]">{r.referralCode}</strong> · Reward:{' '}
-                        <strong className="font-mono">{formatCurrency(r.rewardAmount)}</strong> (1-Time)
-                      </p>
-                      <p className="text-[11px] text-zinc-400">
-                        Approved Deposits: <span className="font-mono text-zinc-200">{formatCurrency(depTotal)}</span>{' '}
-                        ·{' '}
-                        {r.status === 'Paid' ? (
-                          <span className="text-[#A3FF12] font-semibold">Paid (1-Time Complete)</span>
-                        ) : r.status === 'Rejected' ? (
-                          <span className="text-red-400 font-semibold">Rejected</span>
-                        ) : eligible ? (
-                          <span className="text-[#A3FF12] font-semibold">Eligible (₹{REFERRAL_MIN_DEPOSIT}+ deposited)</span>
-                        ) : (
-                          <span className="text-amber-300">Waiting for ₹{REFERRAL_MIN_DEPOSIT}+ deposit</span>
-                        )}
-                      </p>
+        {section === 'referrals' && (() => {
+          const refEnabled = cfgDraft.referralEnabled ?? true;
+          const refMinDep = Math.max(1, Number(cfgDraft.referralMinDeposit ?? REFERRAL_MIN_DEPOSIT) || REFERRAL_MIN_DEPOSIT);
+          const refReward = Math.max(0, Number(cfgDraft.referralRewardAmount ?? 5) || 0);
+          const refMaxCap = Math.max(0, Number(cfgDraft.referralMaxBonus ?? 500) || 0);
+          const paidRefs = referrals.filter((r) => r.status === 'Paid');
+          const pendingRefs = referrals.filter((r) => r.status === 'Pending');
+          const totalPaidOut = paidRefs.reduce((s, r) => s + (Number(r.rewardAmount) || 0), 0);
+
+          const saveRefSettings = async (override?: Partial<PlatformConfig>) => {
+            const nextCfg: PlatformConfig = {
+              ...cfgDraft,
+              referralEnabled: override?.referralEnabled ?? refEnabled,
+              referralRewardAmount: Math.max(0, Math.min(5000, Number(override?.referralRewardAmount ?? refReward) || 0)),
+              referralMinDeposit: Math.max(1, Math.min(100000, Math.round(Number(override?.referralMinDeposit ?? refMinDep) || 20))),
+              referralMaxBonus: Math.max(0, Math.min(100000, Math.round(Number(override?.referralMaxBonus ?? refMaxCap) || 0))),
+            };
+            setCfgDraft(nextCfg);
+            try {
+              await savePlatformConfig(nextCfg);
+              await onPlatformRefresh();
+              onNotify('Referral controller settings saved live!', 'success');
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : 'Failed to save referral settings.', 'error');
+            }
+          };
+
+          return (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-3xl font-display font-bold text-zinc-100">Referral Controller &amp; Approvals</h2>
+                  <p className="text-xs text-zinc-400">
+                    Control ON/OFF status, reward per friend, minimum deposit &amp; &quot;Up to ₹{refMaxCap}&quot; display live.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void saveRefSettings({ referralEnabled: !refEnabled })}
+                  className={`h-10 px-4 rounded-xl border text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors ${
+                    refEnabled
+                      ? 'bg-[#A3FF12]/15 border-[#A3FF12]/50 text-[#A3FF12]'
+                      : 'bg-red-500/15 border-red-500/40 text-red-300'
+                  }`}
+                >
+                  <span className={`w-2.5 h-2.5 rounded-full ${refEnabled ? 'bg-[#A3FF12]' : 'bg-red-400'}`} />
+                  {refEnabled ? 'Referrals ON' : 'Referrals PAUSED'}
+                </button>
+              </div>
+
+              {/* Referral Stats */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="bg-[#111115] border border-zinc-800 rounded-xl p-3.5">
+                  <p className="text-[10px] text-zinc-500 uppercase">Total Referrals</p>
+                  <p className="text-2xl font-display font-bold text-zinc-100 tabular-nums">{referrals.length}</p>
+                </div>
+                <div className="bg-[#111115] border border-amber-500/25 rounded-xl p-3.5">
+                  <p className="text-[10px] text-amber-400 uppercase">Pending</p>
+                  <p className="text-2xl font-display font-bold text-amber-300 tabular-nums">{pendingRefs.length}</p>
+                </div>
+                <div className="bg-[#111115] border border-[#A3FF12]/25 rounded-xl p-3.5">
+                  <p className="text-[10px] text-[#A3FF12] uppercase">Paid</p>
+                  <p className="text-2xl font-display font-bold text-[#A3FF12] tabular-nums">{paidRefs.length}</p>
+                </div>
+                <div className="bg-[#111115] border border-orange-500/25 rounded-xl p-3.5">
+                  <p className="text-[10px] text-orange-400 uppercase">Total Paid Out</p>
+                  <p className="text-2xl font-display font-bold text-orange-400 tabular-nums">{formatCurrency(totalPaidOut)}</p>
+                </div>
+              </div>
+
+              {/* Live Referral Controller Card */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveRefSettings();
+                }}
+                className="bg-[#111115] border border-orange-500/35 rounded-2xl p-5 space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs text-zinc-400">Reward Per Friend (₹)</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="5000"
+                      value={cfgDraft.referralRewardAmount}
+                      onChange={(e) =>
+                        setCfgDraft({ ...cfgDraft, referralRewardAmount: Number(e.target.value) })
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-[#A3FF12] focus:outline-none font-mono text-sm text-[#A3FF12]"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs text-zinc-400">Min Deposit Required (₹)</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="100000"
+                      value={cfgDraft.referralMinDeposit ?? REFERRAL_MIN_DEPOSIT}
+                      onChange={(e) =>
+                        setCfgDraft({ ...cfgDraft, referralMinDeposit: Number(e.target.value) })
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none font-mono text-sm text-zinc-100"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs text-zinc-400">Display &quot;Up to ₹&quot; Cap</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100000"
+                      value={cfgDraft.referralMaxBonus ?? 500}
+                      onChange={(e) =>
+                        setCfgDraft({ ...cfgDraft, referralMaxBonus: Number(e.target.value) })
+                      }
+                      className="w-full h-10 px-3 rounded-xl bg-[#09090B] border border-zinc-800 focus:border-orange-500 focus:outline-none font-mono text-sm text-orange-400"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="text-zinc-500">Quick reward:</span>
+                    {[5, 10, 20, 50].map((amt) => (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setCfgDraft({ ...cfgDraft, referralRewardAmount: amt })}
+                        className={`px-2.5 py-1 rounded-lg border font-mono cursor-pointer ${
+                          refReward === amt
+                            ? 'bg-orange-500/20 border-orange-500/50 text-orange-300 font-bold'
+                            : 'bg-[#09090B] border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        ₹{amt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="h-10 px-5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs cursor-pointer"
+                  >
+                    Save Referral Settings
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-orange-500/10 border border-orange-500/30 px-3.5 py-2.5 text-xs text-orange-200 leading-relaxed">
+                  <strong>Active Rule:</strong> Players see <strong>&quot;Earn Up to {formatCurrency(refMaxCap)}&quot;</strong>. When a referred friend completes an approved deposit of <strong>{formatCurrency(refMinDep)}+</strong>, the referrer automatically receives <strong>{formatCurrency(refReward)}</strong> (1-time per friend).
+                </div>
+              </form>
+
+              {referrals.length === 0 ? (
+                <p className="text-xs text-zinc-500">No referrals recorded yet.</p>
+              ) : (
+                referrals.map((r) => {
+                  const depTotal = approvedDepositByUid.get(r.referredId) || 0;
+                  const eligible = depTotal >= refMinDep;
+                  return (
+                    <div key={r.id} className="bg-[#111115] border border-zinc-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <p className="text-zinc-100">
+                          <strong>{r.referredIgn}</strong> used code{' '}
+                          <strong className="font-mono text-[#A3FF12]">{r.referralCode}</strong> · Reward:{' '}
+                          <strong className="font-mono">{formatCurrency(r.rewardAmount)}</strong> (1-Time)
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          Approved Deposits: <span className="font-mono text-zinc-200">{formatCurrency(depTotal)}</span>{' '}
+                          ·{' '}
+                          {r.status === 'Paid' ? (
+                            <span className="text-[#A3FF12] font-semibold">Paid (1-Time Complete)</span>
+                          ) : r.status === 'Rejected' ? (
+                            <span className="text-red-400 font-semibold">Rejected</span>
+                          ) : eligible ? (
+                            <span className="text-[#A3FF12] font-semibold">Eligible (₹{refMinDep}+ deposited)</span>
+                          ) : (
+                            <span className="text-amber-300">Waiting for ₹{refMinDep}+ deposit</span>
+                          )}
+                        </p>
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -1807,8 +1951,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 );
               })
             )}
-          </div>
-        )}
+            </div>
+          );
+        })()}
 
         {section === 'ai' && (
           <div className="space-y-4">

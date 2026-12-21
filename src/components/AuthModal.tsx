@@ -363,7 +363,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Verification Link Sent!
               </div>
               <p className="text-xs text-zinc-200 leading-relaxed">
-                Amra <strong className="text-white break-all">{auth.currentUser?.email || email}</strong> e ekta verification link pathiyechi. Email Inbox (ba <strong>Spam / Junk</strong> folder) khule link-e click korun, tarpor niche tap korun.
+                Please check your <strong>Inbox or Spam / Junk folder</strong> for the verification link (<strong className="text-white break-all">{auth.currentUser?.email || email}</strong>).
               </p>
               {signupBonusAmount > 0 && (
                 <p className="text-[11px] font-semibold text-[#A3FF12]">
@@ -577,9 +577,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
 
               {mode === 'signup' && (
-                <p className="text-[11px] text-zinc-400 leading-snug">
-                  A verification link will be sent to your email address automatically to confirm your account.
-                </p>
+                <div className="rounded-xl bg-amber-500/12 border border-amber-500/40 px-3 py-2 text-[11px] text-amber-100 leading-snug">
+                  Please check your <strong className="text-amber-300">Inbox or Spam / Junk folder</strong> for the verification link.
+                </div>
               )}
 
               {errorMsg && (

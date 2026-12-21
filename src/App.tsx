@@ -131,6 +131,9 @@ const INITIAL_CONFIG: PlatformConfig = {
   whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
   whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
   referralRewardAmount: DEFAULT_REFERRAL_REWARD,
+  referralEnabled: true,
+  referralMinDeposit: 20,
+  referralMaxBonus: 500,
   signupBonusEnabled: true,
   signupBonusAmount: SIGNUP_BONUS_AMOUNT,
   paidTournamentsEnabled: true,
@@ -876,7 +879,7 @@ function AppContent() {
             <div className="flex items-center gap-2 min-w-0">
               <Mail className="w-4 h-4 text-amber-400 shrink-0" />
               <p className="text-xs text-amber-100 leading-snug">
-                {t('verify_email_prefix')} (<span className="font-mono">{fbUser.email}</span>) {t('verify_email_suffix')}
+                Please check your <strong className="text-amber-300">Inbox or Spam / Junk folder</strong> for the verification link ({fbUser.email}).
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -930,6 +933,9 @@ function AppContent() {
               profile={profile}
               referrals={referrals}
               rewardAmount={config.referralRewardAmount}
+              referralEnabled={config.referralEnabled ?? true}
+              minDeposit={config.referralMinDeposit ?? 20}
+              maxBonus={config.referralMaxBonus ?? 500}
               onBack={() => setSubView(null)}
               onRequireAuth={() => setAuthOpen(true)}
               onRefresh={() => refreshPlayer(fbUser)}
@@ -1025,6 +1031,7 @@ function AppContent() {
               wallet={wallet}
               isAdmin={isAdmin}
               unreadNotifications={unreadNotifications}
+              referralMaxBonus={config.referralMaxBonus ?? 500}
               accountLoading={accountLoading}
               accountError={accountError}
               onRequireAuth={() => openAuth('signin')}

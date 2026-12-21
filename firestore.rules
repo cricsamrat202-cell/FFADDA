@@ -355,7 +355,7 @@ service cloud.firestore {
 
     function isValidPlatformConfig(d) {
       return d.keys().hasAll(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'updatedAt'])
-        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'tickerEnabled', 'tickerText', 'updatedAt'])
+        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'referralEnabled', 'referralMinDeposit', 'referralMaxBonus', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'tickerEnabled', 'tickerText', 'updatedAt'])
         && d.whatsappNumber is string && d.whatsappNumber.size() >= 4 && d.whatsappNumber.size() <= 200
         && (
           d.whatsappNumber.matches('^https://(t\\.me|telegram\\.me)/[a-zA-Z0-9_+\\-/?=&]+$')
@@ -364,6 +364,9 @@ service cloud.firestore {
         )
         && d.whatsappDefaultMessage is string && d.whatsappDefaultMessage.size() <= 300
         && d.referralRewardAmount is number && d.referralRewardAmount >= 0 && d.referralRewardAmount <= 5000
+        && (!('referralEnabled' in d) || d.referralEnabled is bool)
+        && (!('referralMinDeposit' in d) || (d.referralMinDeposit is number && d.referralMinDeposit >= 1 && d.referralMinDeposit <= 100000))
+        && (!('referralMaxBonus' in d) || (d.referralMaxBonus is number && d.referralMaxBonus >= 0 && d.referralMaxBonus <= 100000))
         && (!('signupBonusEnabled' in d) || d.signupBonusEnabled is bool)
         && (!('signupBonusAmount' in d) || (d.signupBonusAmount is number && d.signupBonusAmount >= 0 && d.signupBonusAmount <= 500))
         && d.paidTournamentsEnabled is bool

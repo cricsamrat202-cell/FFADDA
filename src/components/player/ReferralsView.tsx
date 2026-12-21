@@ -8,6 +8,9 @@ interface ReferralsViewProps {
   profile: PublicProfile | null;
   referrals: ReferralRecord[];
   rewardAmount: number;
+  referralEnabled?: boolean;
+  minDeposit?: number;
+  maxBonus?: number;
   onBack: () => void;
   onRequireAuth: () => void;
   onRefresh: () => Promise<void>;
@@ -18,6 +21,9 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
   profile,
   referrals,
   rewardAmount,
+  referralEnabled = true,
+  minDeposit = REFERRAL_MIN_DEPOSIT,
+  maxBonus = 500,
   onBack,
   onRequireAuth,
   onRefresh,
@@ -50,7 +56,7 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
       setCodeInput('');
       await onRefresh();
       onNotify(
-        `Referral saved! When you deposit ${formatCurrency(REFERRAL_MIN_DEPOSIT)}+, your friend gets ${formatCurrency(rewardAmount)} (1-time).`,
+        `Referral saved! When you deposit ${formatCurrency(minDeposit)}+, your friend gets ${formatCurrency(rewardAmount)} (1-time).`,
         'success'
       );
     } catch (err) {
@@ -72,27 +78,43 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
           <ArrowLeft className="w-4 h-4" />
         </button>
         <div>
-          <h1 className="text-3xl font-display font-bold text-zinc-100">Referrals</h1>
+          <h1 className="text-3xl font-display font-bold text-zinc-100">
+            Referrals <span className="text-[#A3FF12]">· Up to {formatCurrency(maxBonus)}</span>
+          </h1>
           <p className="text-xs text-zinc-400">
-            Refer a friend → they deposit <strong className="text-zinc-200">{formatCurrency(REFERRAL_MIN_DEPOSIT)}+</strong> (approved) → you get{' '}
-            <strong className="text-[#A3FF12]">{formatCurrency(rewardAmount)}</strong> bonus (1-time per friend).
+            Invite friends &amp; earn up to <strong className="text-[#A3FF12]">{formatCurrency(maxBonus)}</strong>! Get{' '}
+            <strong className="text-zinc-100">{formatCurrency(rewardAmount)}</strong> per friend after their{' '}
+            <strong className="text-zinc-200">{formatCurrency(minDeposit)}+</strong> deposit.
           </p>
         </div>
       </div>
 
-      {/* Clear 1-time Referral Rule Card */}
-      <div className="bg-orange-500/10 border border-orange-500/35 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      {/* Headline Earn Up to ₹500 Card */}
+      <div className="bg-gradient-to-r from-orange-500/15 via-[#111115] to-[#A3FF12]/10 border border-orange-500/40 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-start gap-3">
-          <Gift className="w-5 h-5 text-orange-400 shrink-0 mt-0.5" />
-          <div className="text-xs leading-relaxed">
-            <p className="font-semibold text-orange-200">
-              Refer &amp; Earn: {formatCurrency(REFERRAL_MIN_DEPOSIT)}+ Deposit = {formatCurrency(rewardAmount)} Bonus (1-Time)
+          <Gift className="w-6 h-6 text-[#A3FF12] shrink-0 mt-0.5" />
+          <div className="text-xs leading-relaxed space-y-1">
+            <p className="text-lg sm:text-xl font-display font-extrabold text-zinc-100 tracking-wide">
+              Refer &amp; Earn <span className="text-[#A3FF12]">Up to {formatCurrency(maxBonus)}</span>
             </p>
-            <p className="text-orange-200/85">
-              Apnar bondhuke code share korun. Se jodi first time <strong>{formatCurrency(REFERRAL_MIN_DEPOSIT)} ba tar beshi deposit</strong> kore (Admin approve korle), apnar wallet-e auto <strong>{formatCurrency(rewardAmount)}</strong> credit hoye jabe. Eta ekta bondhur jonno <strong>1 bar</strong> pawa jabe.
+            <p className="text-zinc-300">
+              {referralEnabled ? (
+                <>
+                  Share your code with friends. When they complete a{' '}
+                  <strong>{formatCurrency(minDeposit)}+</strong> approved deposit, you get{' '}
+                  <strong className="text-[#A3FF12]">{formatCurrency(rewardAmount)}</strong> bonus automatically (1-time per friend).
+                </>
+              ) : (
+                <span className="text-amber-300 font-semibold">
+                  Referral program is temporarily paused by Admin. Please check back soon.
+                </span>
+              )}
             </p>
           </div>
         </div>
+        <span className="shrink-0 px-3 py-1.5 rounded-xl bg-[#A3FF12] text-zinc-950 font-display font-extrabold text-sm uppercase tracking-wider">
+          Up to {formatCurrency(maxBonus)}
+        </span>
       </div>
 
       {profile ? (
@@ -130,10 +152,10 @@ export const ReferralsView: React.FC<ReferralsViewProps> = ({
               />
               <button
                 type="submit"
-                disabled={busy}
-                className="h-11 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 text-zinc-950 font-bold text-xs cursor-pointer"
+                disabled={busy || !referralEnabled}
+                className="h-11 px-4 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:opacity-50 text-zinc-950 font-bold text-xs cursor-pointer"
               >
-                Apply
+                {referralEnabled ? 'Apply' : 'Paused'}
               </button>
             </div>
           </form>
