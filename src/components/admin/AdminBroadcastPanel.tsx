@@ -52,7 +52,7 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   onPlatformRefresh,
   onNotify,
 }) => {
-  const [tickerEnabled, setTickerEnabled] = useState(Boolean(config.tickerEnabled));
+  const [tickerEnabled, setTickerEnabled] = useState(config.tickerEnabled !== false);
   const [tickerText, setTickerText] = useState(config.tickerText || '');
   const [tickerSaving, setTickerSaving] = useState(false);
 
@@ -69,7 +69,7 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   const [lastResult, setLastResult] = useState<string>('');
 
   useEffect(() => {
-    setTickerEnabled(Boolean(config.tickerEnabled));
+    setTickerEnabled(config.tickerEnabled !== false);
     setTickerText(config.tickerText || '');
   }, [config.tickerEnabled, config.tickerText]);
 
@@ -104,7 +104,6 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
   const handleToggleTickerQuick = async () => {
     const nextEnabled = !tickerEnabled;
     setTickerEnabled(nextEnabled);
-    if (!tickerText.trim() && nextEnabled) return;
     setTickerSaving(true);
     try {
       await saveHomeTicker(config, {
@@ -258,32 +257,39 @@ export const AdminBroadcastPanel: React.FC<AdminBroadcastPanelProps> = ({
             <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
               Live Preview
             </span>
-            {tickerEnabled && tickerText.trim() ? (
+            {tickerEnabled ? (
               <div className="marquee-wrapper relative overflow-hidden rounded-xl border border-orange-500/40 bg-[#09090B] h-9 flex items-center">
                 <div className="relative z-10 shrink-0 h-full px-2.5 bg-orange-500 text-zinc-950 font-display font-bold text-xs uppercase flex items-center gap-1">
                   <Megaphone className="w-3.5 h-3.5" />
                   <span>Live</span>
                 </div>
                 <div className="relative flex-1 overflow-hidden">
-                  <div className="animate-marquee whitespace-nowrap items-center text-xs font-semibold text-zinc-100">
-                    <span className="inline-flex items-center pr-12">
-                      {tickerText.trim()}
-                      <span className="mx-6 text-orange-400">•</span>
-                      {tickerText.trim()}
-                      <span className="mx-6 text-orange-400">•</span>
-                    </span>
-                    <span className="inline-flex items-center pr-12" aria-hidden="true">
-                      {tickerText.trim()}
-                      <span className="mx-6 text-orange-400">•</span>
-                      {tickerText.trim()}
-                      <span className="mx-6 text-orange-400">•</span>
-                    </span>
-                  </div>
+                  {(() => {
+                    const previewMsg =
+                      tickerText.trim() ||
+                      '⚡ Fast Deposit & Fast Payout · 100% Trusted & Instant · 24/7 Service (Auto: next match info)';
+                    return (
+                      <div className="animate-marquee whitespace-nowrap items-center text-xs font-semibold text-zinc-100">
+                        <span className="inline-flex items-center pr-12">
+                          {previewMsg}
+                          <span className="mx-6 text-orange-400">•</span>
+                          {previewMsg}
+                          <span className="mx-6 text-orange-400">•</span>
+                        </span>
+                        <span className="inline-flex items-center pr-12" aria-hidden="true">
+                          {previewMsg}
+                          <span className="mx-6 text-orange-400">•</span>
+                          {previewMsg}
+                          <span className="mx-6 text-orange-400">•</span>
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             ) : (
               <div className="h-9 px-3 rounded-xl border border-dashed border-zinc-800 bg-[#09090B] flex items-center text-xs text-zinc-500">
-                Hidden on Home page (turn ON and enter notice text to show).
+                Hidden on Home page (turn ON to show live scrolling notice).
               </div>
             )}
           </div>

@@ -141,6 +141,7 @@ const INITIAL_CONFIG: PlatformConfig = {
   minWithdrawal: 50,
   livePaymentsEnabled: true,
   depositNote: DEFAULT_DEPOSIT_NOTE,
+  tickerEnabled: true,
   complianceChecks: {
     indianStateLawsVerified: true,
     age18PolicyAccepted: true,
