@@ -34,6 +34,7 @@ import {
   BarChart3,
   Tag,
   RotateCcw,
+  Brain,
 } from 'lucide-react';
 import { collection, doc, onSnapshot, query, setDoc, updateDoc, where, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
@@ -92,6 +93,7 @@ import { AdminBroadcastPanel } from './AdminBroadcastPanel';
 import { AdminTeamPanel } from './AdminTeamPanel';
 import { AdminProfitReport } from './AdminProfitReport';
 import { AdminPromoBlacklistPanel } from './AdminPromoBlacklistPanel';
+import { AdminQuizPanel } from './AdminQuizPanel';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { ThemeSelector } from '../../lib/theme';
@@ -121,6 +123,7 @@ const NAV_ITEMS: Array<{ id: AdminSection; label: string; icon: React.ComponentT
   { id: 'promos', label: 'Promo & Blacklist', icon: Tag },
   { id: 'broadcast', label: 'Announcements & Notify', icon: BellRing },
   { id: 'tournaments', label: 'Tournaments', icon: Swords },
+  { id: 'quiz', label: 'Quiz Arena', icon: Brain },
   { id: 'rooms', label: 'Room Access', icon: Lock },
   { id: 'players', label: 'Players & Wallets', icon: Users },
   { id: 'admins', label: 'Co-Admins', icon: UserPlus },
@@ -1654,6 +1657,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {section === 'promos' && (
           <AdminPromoBlacklistPanel onNotify={onNotify} />
+        )}
+
+        {section === 'quiz' && (
+          <AdminQuizPanel
+            config={config}
+            onPlatformRefresh={onPlatformRefresh}
+            onRefreshAdmin={refresh}
+            onNotify={onNotify}
+          />
         )}
 
         {section === 'broadcast' && (

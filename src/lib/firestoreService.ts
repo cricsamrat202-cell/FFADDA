@@ -44,6 +44,9 @@ import type {
   PrivateUser,
   PromoCode,
   PublicProfile,
+  QuizEntry,
+  QuizStatus,
+  QuizTournament,
   ReferralRecord,
   SecurityAuditLog,
   SecurityScanReport,
@@ -1050,6 +1053,7 @@ export async function savePlatformConfig(config: PlatformConfig): Promise<void> 
     })(),
     tickerEnabled: Boolean(config.tickerEnabled),
     tickerText: String(config.tickerText ?? '').trim().slice(0, 240),
+    quizEnabled: config.quizEnabled !== false,
     updatedAt: serverTimestamp(),
   };
   if (config.complianceChecks && typeof config.complianceChecks === 'object') {
@@ -2364,4 +2368,369 @@ export async function deleteBannerPhoto(bannerId: string): Promise<void> {
   invalidatePublicCache();
   await logAudit('config_action', 'Deleted Scrolling Banner Photo', bannerId, `Removed banner ${bannerId}`);
 }
+
+// --- FREE FIRE HARD QUIZ TOURNAMENTS ---
+
+export async function loadQuizTournaments(): Promise<QuizTournament[]> {
+  try {
+    const q = query(collection(db, 'quiz_tournaments'), limit(50));
+    const snap = await getDocs(q);
+    const items: QuizTournament[] = snap.docs.map((d) => {
+      const data = d.data() as Omit<QuizTournament, 'id'>;
+      return {
+        id: d.id,
+        title: String(data.title || 'FF Hard Quiz'),
+        entryType: data.entryType === 'Paid' ? 'Paid' : 'Free',
+        entryFee: Number(data.entryFee) || 0,
+        prizePool: Number(data.prizePool) || 0,
+        maxSlots: Number(data.maxSlots) || 50,
+        filledSlots: Number(data.filledSlots) || 0,
+        questionCount: Number(data.questionCount) || 10,
+        secondsPerQuestion: Number(data.secondsPerQuestion) || 8,
+        status: (['Live', 'Upcoming', 'Paused', 'Ended'].includes(String(data.status))
+          ? data.status
+          : 'Live') as QuizStatus,
+        notes: data.notes ? String(data.notes) : '',
+        createdBy: String(data.createdBy || ''),
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      };
+    });
+    const orderMap: Record<QuizStatus, number> = { Live: 0, Upcoming: 1, Paused: 2, Ended: 3 };
+    return items.sort((a, b) => (orderMap[a.status] ?? 9) - (orderMap[b.status] ?? 9));
+  } catch (err) {
+    console.warn('loadQuizTournaments error:', err);
+    return [];
+  }
+}
+
+export async function loadQuizEntries(quizId: string): Promise<QuizEntry[]> {
+  const safeQuizId = sanitizeId(quizId);
+  if (!safeQuizId) return [];
+  try {
+    const q = query(
+      collection(db, 'quiz_entries'),
+      where('quizId', '==', safeQuizId),
+      limit(200)
+    );
+    const snap = await getDocs(q);
+    const list: QuizEntry[] = snap.docs.map((d) => {
+      const data = d.data() as Omit<QuizEntry, 'id'>;
+      return {
+        id: d.id,
+        quizId: String(data.quizId || safeQuizId),
+        userId: String(data.userId || ''),
+        ign: String(data.ign || 'Player'),
+        freeFireUid: String(data.freeFireUid || ''),
+        avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+        entryFeePaid: Number(data.entryFeePaid) || 0,
+        status: data.status === 'completed' ? 'completed' : 'playing',
+        correctCount: Number(data.correctCount) || 0,
+        totalQuestions: Number(data.totalQuestions) || 10,
+        totalTimeMs: Number(data.totalTimeMs) || 0,
+        score: Number(data.score) || 0,
+        tabSwitches: Number(data.tabSwitches) || 0,
+        prizePaid: Boolean(data.prizePaid),
+        prizeAmount: Number(data.prizeAmount) || 0,
+        refunded: Boolean(data.refunded),
+        createdAt: data.createdAt,
+        completedAt: data.completedAt,
+      };
+    });
+    return list.sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'completed' ? -1 : 1;
+      if (b.score !== a.score) return b.score - a.score;
+      return a.totalTimeMs - b.totalTimeMs;
+    });
+  } catch (err) {
+    console.warn('loadQuizEntries error:', err);
+    return [];
+  }
+}
+
+export async function saveQuizTournamentAdmin(input: {
+  id?: string;
+  title: string;
+  entryType: 'Free' | 'Paid';
+  entryFee: number;
+  prizePool: number;
+  maxSlots: number;
+  questionCount: number;
+  secondsPerQuestion: number;
+  status: QuizStatus;
+  notes?: string;
+  filledSlots?: number;
+  createdAt?: unknown;
+}): Promise<string> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+
+  const cleanTitle = input.title.trim().slice(0, 100);
+  if (cleanTitle.length < 3) throw new Error('Quiz title must be at least 3 characters.');
+
+  const entryType = input.entryType === 'Paid' ? 'Paid' : 'Free';
+  const entryFee = entryType === 'Paid' ? Math.max(0, Math.min(5000, Math.round(Number(input.entryFee) || 0))) : 0;
+  const prizePool = Math.max(0, Math.min(500000, Math.round(Number(input.prizePool) || 0)));
+  const maxSlots = Math.max(2, Math.min(1000, Math.round(Number(input.maxSlots) || 50)));
+  const questionCount = Math.max(5, Math.min(25, Math.round(Number(input.questionCount) || 10)));
+  const secondsPerQuestion = Math.max(5, Math.min(20, Math.round(Number(input.secondsPerQuestion) || 8)));
+  const notes = (input.notes || '').trim().slice(0, 400);
+
+  const id = input.id ? sanitizeId(input.id) : `quiz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const ref = doc(db, 'quiz_tournaments', id);
+
+  if (input.id) {
+    await updateDoc(ref, {
+      title: cleanTitle,
+      entryType,
+      entryFee,
+      prizePool,
+      maxSlots,
+      questionCount,
+      secondsPerQuestion,
+      status: input.status,
+      notes,
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit('tournament_action', 'Updated Quiz Tournament', id, `${cleanTitle} (${entryType} ₹${entryFee})`);
+  } else {
+    await setDoc(ref, {
+      title: cleanTitle,
+      entryType,
+      entryFee,
+      prizePool,
+      maxSlots,
+      filledSlots: 0,
+      questionCount,
+      secondsPerQuestion,
+      status: input.status,
+      notes,
+      createdBy: admin.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    await logAudit('tournament_action', 'Created Quiz Tournament', id, `${cleanTitle} (${entryType} ₹${entryFee})`);
+  }
+  return id;
+}
+
+export async function deleteQuizTournamentAdmin(quizId: string): Promise<void> {
+  const safeId = sanitizeId(quizId);
+  if (!safeId) return;
+  await deleteDoc(doc(db, 'quiz_tournaments', safeId));
+  await logAudit('tournament_action', 'Deleted Quiz Tournament', safeId, `Removed quiz ${safeId}`);
+}
+
+export async function joinQuizTournament(
+  quiz: QuizTournament,
+  profile: PublicProfile,
+  wallet: Wallet
+): Promise<string> {
+  const uid = profile.uid;
+  if (quiz.status !== 'Live') {
+    throw new Error('This quiz tournament is not currently live.');
+  }
+  if (quiz.filledSlots >= quiz.maxSlots) {
+    throw new Error('This quiz tournament is full.');
+  }
+  const entryId = `${quiz.id}_${uid}`;
+  const entryRef = doc(db, 'quiz_entries', entryId);
+  const existing = await getDoc(entryRef);
+  if (existing.exists()) {
+    const data = existing.data() as QuizEntry;
+    if (data.status === 'completed') {
+      throw new Error('You have already played this quiz tournament.');
+    }
+    return entryId;
+  }
+
+  const fee = quiz.entryType === 'Paid' ? Math.max(0, Number(quiz.entryFee) || 0) : 0;
+  if (fee > 0 && wallet.availableBalance < fee) {
+    throw new Error(`Insufficient Deposit balance. You need ₹${fee} to join (current ₹${wallet.availableBalance}).`);
+  }
+
+  const batch = writeBatch(db);
+  const entryPayload: Record<string, unknown> = {
+    quizId: quiz.id,
+    userId: uid,
+    ign: (profile.ign || 'Player').slice(0, 40),
+    freeFireUid: (profile.freeFireUid || '000000').slice(0, 20),
+    entryFeePaid: fee,
+    status: 'playing',
+    correctCount: 0,
+    totalQuestions: Math.max(5, Math.min(25, Math.round(quiz.questionCount || 10))),
+    totalTimeMs: 0,
+    score: 0,
+    tabSwitches: 0,
+    prizePaid: false,
+    prizeAmount: 0,
+    refunded: false,
+    createdAt: serverTimestamp(),
+  };
+  if (profile.avatarUrl) {
+    entryPayload.avatarUrl = profile.avatarUrl;
+  }
+
+  batch.set(entryRef, entryPayload);
+  batch.update(doc(db, 'quiz_tournaments', quiz.id), {
+    filledSlots: quiz.filledSlots + 1,
+    updatedAt: serverTimestamp(),
+  });
+
+  if (fee > 0) {
+    batch.update(doc(db, 'wallets', uid), {
+      availableBalance: Number((wallet.availableBalance - fee).toFixed(2)),
+      updatedAt: serverTimestamp(),
+    });
+    const txId = `tx_qfee_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    batch.set(doc(db, 'transactions', txId), {
+      userId: uid,
+      userIgn: (profile.ign || 'Player').slice(0, 40),
+      type: 'entry_fee',
+      amount: fee,
+      status: 'Pending',
+      paymentMethod: 'Quiz Entry Fee',
+      utrOrRef: `QFEE_${quiz.id.slice(0, 12)}_${Date.now().toString().slice(-6)}`,
+      remarks: `Quiz entry fee: ${quiz.title}`.slice(0, 400),
+      walletMode: wallet.mode || 'LIVE',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  await batch.commit();
+  return entryId;
+}
+
+export async function submitQuizAttempt(
+  entryId: string,
+  result: {
+    correctCount: number;
+    totalQuestions: number;
+    totalTimeMs: number;
+    score: number;
+    tabSwitches: number;
+  }
+): Promise<void> {
+  const safeId = sanitizeId(entryId);
+  const maxQ = Math.max(5, Math.min(25, Math.round(result.totalQuestions)));
+  const correctCount = Math.max(0, Math.min(maxQ, Math.round(result.correctCount)));
+  const totalTimeMs = Math.max(0, Math.min(500_000, Math.round(result.totalTimeMs)));
+  const score = Math.max(0, Math.min(maxQ * 200, Math.round(result.score)));
+  const tabSwitches = Math.max(0, Math.min(500, Math.round(result.tabSwitches)));
+
+  try {
+    await updateDoc(doc(db, 'quiz_entries', safeId), {
+      status: 'completed',
+      correctCount,
+      totalTimeMs,
+      score,
+      tabSwitches,
+      completedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `quiz_entries/${safeId}`);
+  }
+}
+
+export async function adminAwardQuizPrize(
+  entry: QuizEntry,
+  quizTitle: string,
+  amount: number,
+  rankLabel?: string
+): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  const safeAmount = Number(Number(amount).toFixed(2));
+  if (!Number.isFinite(safeAmount) || safeAmount <= 0) {
+    throw new Error('Prize amount must be greater than 0.');
+  }
+  if (entry.prizePaid) {
+    throw new Error(`${entry.ign} has already been paid for this quiz.`);
+  }
+
+  const walletRef = doc(db, 'wallets', entry.userId);
+  const wSnap = await getDoc(walletRef);
+  if (!wSnap.exists()) throw new Error(`Wallet not found for ${entry.ign}.`);
+  const walletData = wSnap.data() as Wallet;
+
+  const txId = `tx_qwin_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const batch = writeBatch(db);
+  batch.update(walletRef, {
+    winningBalance: Number((Number(walletData.winningBalance || 0) + safeAmount).toFixed(2)),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'quiz_entries', entry.id), {
+    prizePaid: true,
+    prizeAmount: safeAmount,
+  });
+  batch.set(doc(db, 'transactions', txId), {
+    userId: entry.userId,
+    userIgn: entry.ign.slice(0, 40),
+    type: 'prize_win',
+    amount: safeAmount,
+    status: 'Paid',
+    paymentMethod: 'Quiz Prize',
+    utrOrRef: `QWIN_${entry.quizId.slice(0, 10)}_${Date.now().toString().slice(-6)}`,
+    remarks: `${rankLabel ? `${rankLabel} · ` : ''}Quiz Prize: ${quizTitle}`.slice(0, 400),
+    walletMode: walletData.mode || 'LIVE',
+    reviewedBy: admin.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await logAudit('payment_action', 'Awarded Quiz Prize', entry.userId, `₹${safeAmount} to ${entry.ign} (${quizTitle})`);
+  await sendUserNotification(
+    entry.userId,
+    'Quiz Prize Credited!',
+    `Congrats! You won ₹${safeAmount} ${rankLabel ? `(${rankLabel}) ` : ''}in "${quizTitle}". Added to your Winning balance.`,
+    'result'
+  );
+}
+
+export async function adminRefundQuizEntry(entry: QuizEntry, quizTitle: string): Promise<void> {
+  const admin = auth.currentUser;
+  if (!admin) throw new Error('Admin sign-in required.');
+  if (entry.refunded) throw new Error(`${entry.ign} was already refunded.`);
+  const fee = Number(entry.entryFeePaid) || 0;
+  if (fee <= 0) throw new Error('Free entry cannot be refunded.');
+
+  const walletRef = doc(db, 'wallets', entry.userId);
+  const wSnap = await getDoc(walletRef);
+  if (!wSnap.exists()) throw new Error(`Wallet not found for ${entry.ign}.`);
+  const walletData = wSnap.data() as Wallet;
+
+  const txId = `tx_qref_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const batch = writeBatch(db);
+  batch.update(walletRef, {
+    availableBalance: Number((Number(walletData.availableBalance || 0) + fee).toFixed(2)),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'quiz_entries', entry.id), {
+    refunded: true,
+  });
+  batch.set(doc(db, 'transactions', txId), {
+    userId: entry.userId,
+    userIgn: entry.ign.slice(0, 40),
+    type: 'refund',
+    amount: fee,
+    status: 'Paid',
+    paymentMethod: 'Quiz Refund',
+    utrOrRef: `QREF_${entry.quizId.slice(0, 10)}_${Date.now().toString().slice(-6)}`,
+    remarks: `Quiz Entry Refund: ${quizTitle}`.slice(0, 400),
+    walletMode: walletData.mode || 'LIVE',
+    reviewedBy: admin.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await logAudit('payment_action', 'Refunded Quiz Entry', entry.userId, `₹${fee} refunded to ${entry.ign} (${quizTitle})`);
+  await sendUserNotification(
+    entry.userId,
+    'Quiz Entry Refunded',
+    `₹${fee} has been refunded to your Deposit balance for "${quizTitle}".`,
+    'wallet'
+  );
+}
+
 

@@ -19,6 +19,7 @@ import {
   Tag,
   Camera,
   Upload,
+  Brain,
 } from 'lucide-react';
 import {
   signOut,
@@ -51,6 +52,7 @@ interface ProfileViewProps {
   isAdmin: boolean;
   unreadNotifications: number;
   referralMaxBonus?: number;
+  quizEnabled?: boolean;
   onRequireAuth: () => void;
   onOpenSubView: (view: SubView) => void;
   onRefresh: () => Promise<void>;
@@ -67,6 +69,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   isAdmin,
   unreadNotifications,
   referralMaxBonus = 500,
+  quizEnabled = true,
   onRequireAuth,
   onOpenSubView,
   onRefresh,
@@ -338,6 +341,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </span>
             <ChevronRight className="w-4 h-4 text-zinc-500" />
           </button>
+          {quizEnabled && (
+            <button
+              type="button"
+              onClick={() => onOpenSubView('quiz')}
+              className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-3">
+                <Brain className="w-4 h-4 text-[#A3FF12]" />
+                FF Hard Quiz Arena
+              </span>
+              <ChevronRight className="w-4 h-4 text-zinc-500" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onOpenSubView('leaderboard')}
@@ -721,6 +737,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
         {[
+          ...(quizEnabled
+            ? [{ view: 'quiz' as const, label: 'FF Hard Quiz Arena', sub: '10 Hard Q · 8s timer · Free & Paid', icon: Brain }]
+            : []),
           { view: 'leaderboard' as const, label: 'Results', sub: 'Match winners & rankings', icon: Trophy },
           {
             view: 'referrals' as const,

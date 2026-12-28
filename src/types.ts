@@ -294,6 +294,7 @@ export interface PlatformConfig {
   announcementImageUrl?: string;
   tickerEnabled?: boolean;
   tickerText?: string;
+  quizEnabled?: boolean;
   complianceChecks?: ComplianceChecks;
   aiModeLabel?: string;
   demoDataSeeded?: boolean;
@@ -310,7 +311,8 @@ export type SubView =
   | 'ai'
   | 'legal'
   | 'admin'
-  | 'kills';
+  | 'kills'
+  | 'quiz';
 
 export interface AdminRecord {
   uid: string;
@@ -347,9 +349,50 @@ export interface BannerSlideItem {
   createdAt?: unknown;
 }
 
+export type QuizStatus = 'Live' | 'Upcoming' | 'Paused' | 'Ended';
+
+export interface QuizTournament {
+  id: string;
+  title: string;
+  entryType: EntryType;
+  entryFee: number;
+  prizePool: number;
+  maxSlots: number;
+  filledSlots: number;
+  questionCount: number;
+  secondsPerQuestion: number;
+  status: QuizStatus;
+  notes?: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface QuizEntry {
+  id: string;
+  quizId: string;
+  userId: string;
+  ign: string;
+  freeFireUid: string;
+  avatarUrl?: string;
+  entryFeePaid: number;
+  status: 'playing' | 'completed';
+  correctCount: number;
+  totalQuestions: number;
+  totalTimeMs: number;
+  score: number;
+  tabSwitches: number;
+  prizePaid: boolean;
+  prizeAmount: number;
+  refunded?: boolean;
+  createdAt?: unknown;
+  completedAt?: unknown;
+}
+
 export type AdminSection =
   | 'overview'
   | 'tournaments'
+  | 'quiz'
   | 'rooms'
   | 'payments'
   | 'players'

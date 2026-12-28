@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, Megaphone, Trophy, Wallet as WalletIcon } from 'lucide-react';
+import { ArrowRight, Brain, ChevronLeft, ChevronRight, Megaphone, Trophy, Wallet as WalletIcon } from 'lucide-react';
 import type { BannerSlideItem, LeaderboardEntry, PlatformConfig, PlayerTab, SubView, Tournament } from '../../types';
 import { ASSETS, formatCurrency } from '../../lib/constants';
 import { SafeImage } from '../SafeImage';
@@ -357,6 +357,43 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </p>
         </div>
       </section>
+
+      {/* Free Fire Hard Quiz Tournament Banner */}
+      {config.quizEnabled !== false && (
+        <section>
+          <button
+            type="button"
+            onClick={() => onOpenSubView('quiz')}
+            className="w-full rounded-2xl border border-[#A3FF12]/40 bg-gradient-to-r from-[#131F0B] via-[#111115] to-[#23140A] hover:border-[#A3FF12]/70 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 text-left transition-all cursor-pointer group"
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-12 h-12 rounded-2xl bg-[#A3FF12]/15 border border-[#A3FF12]/40 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+                <Brain className="w-6 h-6 text-[#A3FF12]" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2 py-0.5 rounded bg-[#A3FF12] text-zinc-950 text-[9px] font-bold uppercase tracking-wider">
+                    Skill Quiz
+                  </span>
+                  <span className="text-[11px] font-semibold text-orange-300">
+                    10 Hard Q · 8s Timer
+                  </span>
+                </div>
+                <h2 className="text-lg sm:text-xl font-display font-bold text-zinc-100 mt-0.5">
+                  FF Hard Quiz Tournament
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Random questions for every player · Faster right answers win! Free &amp; Paid rooms.
+                </p>
+              </div>
+            </div>
+            <span className="h-10 px-4 rounded-xl bg-[#A3FF12] group-hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 shrink-0 transition-colors">
+              Play Quiz
+              <ArrowRight className="w-3.5 h-3.5" />
+            </span>
+          </button>
+        </section>
+      )}
 
       {/* Upcoming & Live Grid */}
       <section className="space-y-4">

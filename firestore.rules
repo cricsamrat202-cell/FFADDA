@@ -365,7 +365,7 @@ service cloud.firestore {
 
     function isValidPlatformConfig(d) {
       return d.keys().hasAll(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'updatedAt'])
-        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'referralEnabled', 'referralMinDeposit', 'referralMaxBonus', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'tickerEnabled', 'tickerText', 'updatedAt'])
+        && d.keys().hasOnly(['whatsappNumber', 'whatsappDefaultMessage', 'referralRewardAmount', 'referralEnabled', 'referralMinDeposit', 'referralMaxBonus', 'signupBonusEnabled', 'signupBonusAmount', 'paidTournamentsEnabled', 'cashPrizesEnabled', 'complianceChecks', 'aiModeLabel', 'demoDataSeeded', 'upiId', 'upiPayeeName', 'customQrUrl', 'minDeposit', 'maxDeposit', 'minWithdrawal', 'livePaymentsEnabled', 'depositNote', 'announcementTitle', 'announcementText', 'announcementImageUrl', 'tickerEnabled', 'tickerText', 'quizEnabled', 'updatedAt'])
         && d.whatsappNumber is string && d.whatsappNumber.size() >= 4 && d.whatsappNumber.size() <= 200
         && (
           d.whatsappNumber.matches('^https://(t\\.me|telegram\\.me)/[a-zA-Z0-9_+\\-/?=&]+$')
@@ -397,7 +397,48 @@ service cloud.firestore {
         && (!('announcementImageUrl' in d) || isSafeProofImage(d.announcementImageUrl))
         && (!('tickerEnabled' in d) || d.tickerEnabled is bool)
         && (!('tickerText' in d) || (d.tickerText is string && d.tickerText.size() <= 240))
+        && (!('quizEnabled' in d) || d.quizEnabled is bool)
         && isTimestampOrString(d.updatedAt);
+    }
+
+    function isValidQuizTournament(d) {
+      return d.keys().hasAll(['title', 'entryType', 'entryFee', 'prizePool', 'maxSlots', 'filledSlots', 'questionCount', 'secondsPerQuestion', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['title', 'entryType', 'entryFee', 'prizePool', 'maxSlots', 'filledSlots', 'questionCount', 'secondsPerQuestion', 'status', 'notes', 'createdBy', 'createdAt', 'updatedAt'])
+        && d.title is string && d.title.size() >= 3 && d.title.size() <= 100
+        && d.entryType in ['Free', 'Paid']
+        && d.entryFee is number && d.entryFee >= 0 && d.entryFee <= 5000
+        && d.prizePool is number && d.prizePool >= 0 && d.prizePool <= 500000
+        && d.maxSlots is number && d.maxSlots >= 2 && d.maxSlots <= 1000
+        && d.filledSlots is number && d.filledSlots >= 0 && d.filledSlots <= d.maxSlots
+        && d.questionCount is number && d.questionCount >= 5 && d.questionCount <= 25
+        && d.secondsPerQuestion is number && d.secondsPerQuestion >= 5 && d.secondsPerQuestion <= 20
+        && d.status in ['Live', 'Upcoming', 'Paused', 'Ended']
+        && (!('notes' in d) || (d.notes is string && d.notes.size() <= 400))
+        && d.createdBy is string && d.createdBy.size() <= 128
+        && isTimestampOrString(d.createdAt)
+        && isTimestampOrString(d.updatedAt);
+    }
+
+    function isValidQuizEntry(d) {
+      return d.keys().hasAll(['quizId', 'userId', 'ign', 'freeFireUid', 'entryFeePaid', 'status', 'correctCount', 'totalQuestions', 'totalTimeMs', 'score', 'tabSwitches', 'prizePaid', 'prizeAmount', 'createdAt'])
+        && d.keys().hasOnly(['quizId', 'userId', 'ign', 'freeFireUid', 'avatarUrl', 'entryFeePaid', 'status', 'correctCount', 'totalQuestions', 'totalTimeMs', 'score', 'tabSwitches', 'prizePaid', 'prizeAmount', 'refunded', 'createdAt', 'completedAt'])
+        && d.quizId is string && isValidId(d.quizId)
+        && d.userId is string && isValidId(d.userId)
+        && d.ign is string && d.ign.size() >= 1 && d.ign.size() <= 40
+        && d.freeFireUid is string && d.freeFireUid.size() <= 20
+        && (!('avatarUrl' in d) || isSafeAvatar(d.avatarUrl))
+        && d.entryFeePaid is number && d.entryFeePaid >= 0 && d.entryFeePaid <= 5000
+        && d.status in ['playing', 'completed']
+        && d.totalQuestions is number && d.totalQuestions >= 5 && d.totalQuestions <= 25
+        && d.correctCount is number && d.correctCount >= 0 && d.correctCount <= d.totalQuestions
+        && d.totalTimeMs is number && d.totalTimeMs >= 0 && d.totalTimeMs <= 500000
+        && d.score is number && d.score >= 0 && d.score <= d.totalQuestions * 200
+        && d.tabSwitches is number && d.tabSwitches >= 0 && d.tabSwitches <= 500
+        && d.prizePaid is bool
+        && d.prizeAmount is number && d.prizeAmount >= 0 && d.prizeAmount <= 500000
+        && (!('refunded' in d) || d.refunded is bool)
+        && isTimestampOrString(d.createdAt)
+        && (!('completedAt' in d) || isTimestampOrString(d.completedAt));
     }
 
     function getEffectiveSignupBonus() {
@@ -841,6 +882,69 @@ service cloud.firestore {
       allow create, update: if isAdmin() && isValidId(configId) && isValidPlatformConfig(incoming())
         && incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    // Free Fire Hard Quiz Tournaments
+    match /quiz_tournaments/{quizId} {
+      allow get: if isValidId(quizId);
+      allow list: if resource.data.status in ['Live', 'Upcoming', 'Paused', 'Ended'] || isAdmin();
+      allow create: if isAdmin() && isValidId(quizId) && isValidQuizTournament(incoming())
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isValidId(quizId) && isValidQuizTournament(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().status == 'Live'
+            && incoming().filledSlots == existing().filledSlots + 1
+            && incoming().filledSlots <= existing().maxSlots
+            && incoming().diff(existing()).affectedKeys().hasOnly(['filledSlots', 'updatedAt'])
+            && incoming().updatedAt == request.time
+            && existsAfter(/databases/$(database)/documents/quiz_entries/$(quizId + '_' + request.auth.uid))
+          )
+        );
+      allow delete: if isAdmin() && isValidId(quizId);
+    }
+
+    // Free Fire Hard Quiz Entries & Leaderboard (no PII stored)
+    match /quiz_entries/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if resource.data.status in ['playing', 'completed'] || isAdmin();
+      allow create: if isSignedIn() && isValidId(entryId) && isValidQuizEntry(incoming())
+        && (
+          isAdmin()
+          || (
+            entryId == (incoming().quizId + '_' + request.auth.uid)
+            && incoming().userId == request.auth.uid
+            && incoming().status == 'playing'
+            && incoming().correctCount == 0
+            && incoming().totalTimeMs == 0
+            && incoming().score == 0
+            && incoming().tabSwitches == 0
+            && incoming().prizePaid == false
+            && incoming().prizeAmount == 0
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/quiz_tournaments/$(incoming().quizId))
+            && get(/databases/$(database)/documents/quiz_tournaments/$(incoming().quizId)).data.status == 'Live'
+            && incoming().entryFeePaid == get(/databases/$(database)/documents/quiz_tournaments/$(incoming().quizId)).data.entryFee
+            && incoming().totalQuestions == get(/databases/$(database)/documents/quiz_tournaments/$(incoming().quizId)).data.questionCount
+          )
+        );
+      allow update: if isSignedIn() && isValidId(entryId) && isValidQuizEntry(incoming())
+        && incoming().quizId == existing().quizId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isOwner(existing().userId)
+            && existing().status == 'playing'
+            && incoming().status == 'completed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'correctCount', 'totalTimeMs', 'score', 'tabSwitches', 'completedAt'])
+            && incoming().completedAt == request.time
+          )
+        );
+      allow delete: if isAdmin() && isValidId(entryId);
     }
 
     // Admin Panel Password Lock (Admin-only salted PBKDF2 hash — never readable by players)

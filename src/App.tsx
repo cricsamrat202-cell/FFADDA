@@ -121,6 +121,9 @@ const AdminPasswordGate = lazyWithRetry(() =>
 const KillsAppView = lazyWithRetry(() =>
   import('./components/admin/KillsAppView').then((m) => ({ default: m.KillsAppView }))
 );
+const QuizView = lazyWithRetry(() =>
+  import('./components/player/QuizView').then((m) => ({ default: m.QuizView }))
+);
 
 const ViewFallback = () => (
   <div className="min-h-[240px] flex items-center justify-center text-xs text-zinc-400">
@@ -148,6 +151,7 @@ const INITIAL_CONFIG: PlatformConfig = {
   livePaymentsEnabled: true,
   depositNote: DEFAULT_DEPOSIT_NOTE,
   tickerEnabled: true,
+  quizEnabled: true,
   complianceChecks: {
     indianStateLawsVerified: true,
     age18PolicyAccepted: true,
@@ -802,6 +806,17 @@ function AppContent() {
             >
               {t('nav_leaderboard')}
             </button>
+            {config.quizEnabled !== false && (
+              <button
+                type="button"
+                onClick={() => openSubView('quiz')}
+                className={`hover:text-[#A3FF12] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  subView === 'quiz' ? 'text-[#A3FF12]' : ''
+                }`}
+              >
+                Quiz
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Primary Action */}
@@ -984,6 +999,18 @@ function AppContent() {
           {subView === 'legal' && (
             <LegalComplianceView config={config} onBack={() => setSubView(null)} />
           )}
+          {subView === 'quiz' && (
+            <QuizView
+              config={config}
+              signedIn={Boolean(fbUser)}
+              profile={profile}
+              wallet={wallet}
+              onRequireAuth={() => openAuth('signin')}
+              onBack={() => setSubView(null)}
+              onRefresh={() => refreshPlayer(fbUser)}
+              onNotify={notify}
+            />
+          )}
 
           {!subView && activeTab === 'home' && (
             <HomeView
@@ -1044,6 +1071,7 @@ function AppContent() {
               isAdmin={isAdmin}
               unreadNotifications={unreadNotifications}
               referralMaxBonus={config.referralMaxBonus ?? 500}
+              quizEnabled={config.quizEnabled !== false}
               accountLoading={accountLoading}
               accountError={accountError}
               onRequireAuth={() => openAuth('signin')}
