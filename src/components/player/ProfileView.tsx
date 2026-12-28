@@ -20,6 +20,8 @@ import {
   Camera,
   Upload,
   Brain,
+  History,
+  Clock,
 } from 'lucide-react';
 import {
   signOut,
@@ -30,14 +32,16 @@ import {
   reauthenticateWithPopup,
 } from 'firebase/auth';
 import { auth } from '../../firebase';
-import type { PrivateUser, PublicProfile, SubView, Wallet } from '../../types';
+import type { PrivateUser, PublicProfile, QuizEntry, SubView, Wallet } from '../../types';
 import { ASSETS, AVATAR_PRESETS, DEFAULT_TELEGRAM_GROUP_URL, formatDateTime } from '../../lib/constants';
 import {
   deleteMyAccountData,
+  loadUserQuizHistory,
   redeemPromoCode,
   updatePlayerAvatar,
   updateProfileInfo,
 } from '../../lib/firestoreService';
+import { formatQuizTimeSec } from '../../lib/quizQuestions';
 import { compressAvatarToDataUrl } from '../../lib/imageUtils';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
@@ -99,6 +103,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [selectedAvatar, setSelectedAvatar] = useState('');
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarSaving, setAvatarSaving] = useState(false);
+  const [quizHistoryOpen, setQuizHistoryOpen] = useState(false);
+  const [quizHistoryLoading, setQuizHistoryLoading] = useState(false);
+  const [quizHistory, setQuizHistory] = useState<Array<QuizEntry & { quizTitle: string }>>([]);
+
+  const openQuizHistory = async () => {
+    if (!profile) {
+      onRequireAuth();
+      return;
+    }
+    setQuizHistoryOpen(true);
+    setQuizHistoryLoading(true);
+    try {
+      const items = await loadUserQuizHistory(profile.uid);
+      setQuizHistory(items);
+    } catch {
+      onNotify('Failed to load quiz history.', 'error');
+    } finally {
+      setQuizHistoryLoading(false);
+    }
+  };
 
   const currentAuthUser = auth.currentUser;
   const providerIds = currentAuthUser?.providerData.map((p) => p.providerId) || [];
@@ -344,12 +368,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           {quizEnabled && (
             <button
               type="button"
-              onClick={() => onOpenSubView('quiz')}
+              onClick={onRequireAuth}
               className="w-full h-14 px-4 flex items-center justify-between text-sm text-zinc-200 hover:bg-zinc-900/50 transition-colors cursor-pointer"
             >
               <span className="flex items-center gap-3">
-                <Brain className="w-4 h-4 text-[#A3FF12]" />
-                FF Hard Quiz Arena
+                <History className="w-4 h-4 text-[#A3FF12]" />
+                Quiz History
               </span>
               <ChevronRight className="w-4 h-4 text-zinc-500" />
             </button>
@@ -736,10 +760,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </div>
 
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl divide-y divide-zinc-800">
+        <button
+          type="button"
+          onClick={() => void openQuizHistory()}
+          className="w-full h-16 px-4 flex items-center justify-between text-left hover:bg-zinc-900/50 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <History className="w-4 h-4 text-[#A3FF12] shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-zinc-100 truncate">Quiz History</p>
+              <p className="text-xs text-zinc-500 truncate">Your past quizzes, scores &amp; prizes</p>
+            </div>
+          </div>
+          <ChevronRight className="w-4 h-4 text-zinc-500 shrink-0" />
+        </button>
+
         {[
-          ...(quizEnabled
-            ? [{ view: 'quiz' as const, label: 'FF Hard Quiz Arena', sub: '10 Hard Q · 8s timer · Free & Paid', icon: Brain }]
-            : []),
           { view: 'leaderboard' as const, label: 'Results', sub: 'Match winners & rankings', icon: Trophy },
           {
             view: 'referrals' as const,
@@ -1054,6 +1090,148 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               >
                 <Save className="w-3.5 h-3.5" />
                 {avatarSaving ? 'Saving...' : 'Save Avatar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quiz History Modal */}
+      {quizHistoryOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="quiz-history-title"
+          onClick={() => setQuizHistoryOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto bg-[#111115] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="quiz-history-title" className="text-xl font-display font-bold text-zinc-100 flex items-center gap-2">
+                  <History className="w-5 h-5 text-[#A3FF12]" />
+                  Quiz History
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  All your Free &amp; Paid FF Hard Quiz attempts, scores and prizes.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQuizHistoryOpen(false)}
+                aria-label="Close quiz history"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {quizHistoryLoading ? (
+              <div className="py-10 text-center text-xs text-zinc-400">
+                Loading your quiz history...
+              </div>
+            ) : quizHistory.length === 0 ? (
+              <div className="rounded-2xl bg-[#09090B] border border-zinc-800 p-8 text-center space-y-3">
+                <Brain className="w-9 h-9 text-zinc-600 mx-auto" />
+                <p className="text-sm font-semibold text-zinc-200">No quizzes played yet</p>
+                <p className="text-xs text-zinc-500">
+                  Join a Free or Paid FF Hard Quiz Tournament to see your results here!
+                </p>
+                {quizEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizHistoryOpen(false);
+                      onOpenSubView('quiz');
+                    }}
+                    className="h-9 px-4 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs cursor-pointer"
+                  >
+                    Play Quiz Now
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {quizHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl bg-[#09090B] border border-zinc-800 p-3.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-zinc-100 truncate">{item.quizTitle}</p>
+                        <p className="text-[10px] text-zinc-500 flex items-center gap-1 mt-0.5">
+                          <Clock className="w-3 h-3" />
+                          {formatDateTime(item.completedAt || item.createdAt)}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase shrink-0 ${
+                          item.entryFeePaid > 0
+                            ? 'bg-orange-500/15 border border-orange-500/35 text-orange-300'
+                            : 'bg-[#A3FF12]/10 border border-[#A3FF12]/30 text-[#A3FF12]'
+                        }`}
+                      >
+                        {item.entryFeePaid > 0 ? `Entry ₹${item.entryFeePaid}` : 'FREE'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80 text-xs">
+                      <div className="flex flex-wrap items-center gap-3 text-zinc-300 tabular-nums">
+                        <span>
+                          Score: <strong className="text-[#A3FF12] font-mono">{item.score} pts</strong>
+                        </span>
+                        <span>
+                          Right: <strong>{item.correctCount}/{item.totalQuestions}</strong>
+                        </span>
+                        <span>
+                          Time: <strong className="text-orange-400 font-mono">{formatQuizTimeSec(item.totalTimeMs)}</strong>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {item.prizePaid && item.prizeAmount > 0 ? (
+                          <span className="px-2 py-0.5 rounded bg-[#A3FF12]/15 text-[#A3FF12] text-[10px] font-bold">
+                            Won +₹{item.prizeAmount}
+                          </span>
+                        ) : item.refunded ? (
+                          <span className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 text-[10px] font-bold">
+                            Refunded ₹{item.entryFeePaid}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 text-[10px] font-semibold capitalize">
+                            {item.status}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-800">
+              {quizEnabled && quizHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuizHistoryOpen(false);
+                    onOpenSubView('quiz');
+                  }}
+                  className="h-9 px-4 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] text-zinc-950 font-bold text-xs cursor-pointer"
+                >
+                  Open Quiz Arena
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setQuizHistoryOpen(false)}
+                className="h-9 px-4 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                Close
               </button>
             </div>
           </div>

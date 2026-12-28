@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, sendEmailVerification, signOut, type User } from 'firebase/auth';
 import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift, Mail } from 'lucide-react';
+import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift, Mail, Brain } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   ASSETS,
@@ -779,6 +779,17 @@ function AppContent() {
             >
               {t('nav_tournaments')}
             </button>
+            {config.quizEnabled !== false && (
+              <button
+                type="button"
+                onClick={() => openSubView('quiz')}
+                className={`hover:text-[#A3FF12] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  subView === 'quiz' ? 'text-[#A3FF12]' : ''
+                }`}
+              >
+                Quiz
+              </button>
+            )}
             <button
               type="button"
               onClick={() => goTab('matches')}
@@ -806,17 +817,6 @@ function AppContent() {
             >
               {t('nav_leaderboard')}
             </button>
-            {config.quizEnabled !== false && (
-              <button
-                type="button"
-                onClick={() => openSubView('quiz')}
-                className={`hover:text-[#A3FF12] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  subView === 'quiz' ? 'text-[#A3FF12]' : ''
-                }`}
-              >
-                Quiz
-              </button>
-            )}
           </nav>
 
           {/* Zone 3: Primary Action */}
@@ -1099,33 +1099,42 @@ function AppContent() {
         </div>
       </footer>
 
-      {/* Fixed Mobile Bottom Navigation (5 required destinations) */}
+      {/* Fixed Mobile Bottom Navigation (Quiz placed between Tournaments & My Matches) */}
       <nav
         aria-label="Primary mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-[#09090B]/95 backdrop-blur-md border-t border-zinc-800 pb-safe"
       >
-        <div className="grid grid-cols-5 h-16 items-center">
+        <div
+          className={`grid ${config.quizEnabled !== false ? 'grid-cols-6' : 'grid-cols-5'} h-16 items-center px-0.5`}
+        >
           {(
             [
-              { id: 'home' as const, label: t('nav_home'), icon: Home },
-              { id: 'tournaments' as const, label: t('nav_tournaments'), icon: Swords },
-              { id: 'matches' as const, label: t('nav_matches'), icon: Crosshair },
-              { id: 'wallet' as const, label: t('nav_wallet'), icon: WalletIcon },
-              { id: 'profile' as const, label: t('nav_profile'), icon: UserIcon },
+              { id: 'home', kind: 'tab', label: t('nav_home'), icon: Home },
+              { id: 'tournaments', kind: 'tab', label: t('nav_tournaments'), icon: Swords },
+              ...(config.quizEnabled !== false
+                ? [{ id: 'quiz', kind: 'sub', label: 'Quiz', icon: Brain }]
+                : []),
+              { id: 'matches', kind: 'tab', label: t('nav_matches'), icon: Crosshair },
+              { id: 'wallet', kind: 'tab', label: t('nav_wallet'), icon: WalletIcon },
+              { id: 'profile', kind: 'tab', label: t('nav_profile'), icon: UserIcon },
             ] as const
-          ).map(({ id, label, icon: Icon }) => {
-            const active = !subView && activeTab === id;
+          ).map(({ id, kind, label, icon: Icon }) => {
+            const active = kind === 'sub' ? subView === 'quiz' : !subView && activeTab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => goTab(id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
-                  active ? 'text-orange-400' : 'text-zinc-500'
+                onClick={() => (kind === 'sub' ? openSubView('quiz') : goTab(id as PlayerTab))}
+                className={`min-h-[44px] flex flex-col items-center justify-center gap-1 text-[9.5px] font-medium transition-colors cursor-pointer px-0.5 ${
+                  active
+                    ? kind === 'sub'
+                      ? 'text-[#A3FF12]'
+                      : 'text-orange-400'
+                    : 'text-zinc-500'
                 }`}
               >
-                <Icon className="w-5 h-5" />
-                <span className="whitespace-nowrap">{label}</span>
+                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="truncate max-w-full leading-none">{label}</span>
               </button>
             );
           })}

@@ -2448,6 +2448,68 @@ export async function loadQuizEntries(quizId: string): Promise<QuizEntry[]> {
   }
 }
 
+export async function loadUserQuizHistory(
+  userId: string
+): Promise<Array<QuizEntry & { quizTitle: string }>> {
+  const safeUid = sanitizeId(userId);
+  if (!safeUid) return [];
+  try {
+    const [entriesSnap, quizzes] = await Promise.all([
+      getDocs(query(collection(db, 'quiz_entries'), where('userId', '==', safeUid), limit(60))),
+      loadQuizTournaments(),
+    ]);
+    const titleMap: Record<string, string> = {};
+    for (const q of quizzes) {
+      titleMap[q.id] = q.title;
+    }
+    const toMs = (val: unknown): number => {
+      if (!val) return 0;
+      if (typeof val === 'number') return val;
+      if (typeof val === 'string') return new Date(val).getTime() || 0;
+      if (typeof val === 'object' && val !== null) {
+        if ('toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+          return (val as { toMillis: () => number }).toMillis();
+        }
+        if ('seconds' in val && typeof (val as { seconds: number }).seconds === 'number') {
+          return (val as { seconds: number }).seconds * 1000;
+        }
+      }
+      return 0;
+    };
+    const items = entriesSnap.docs.map((d) => {
+      const data = d.data() as Omit<QuizEntry, 'id'>;
+      const quizId = String(data.quizId || '');
+      return {
+        id: d.id,
+        quizId,
+        quizTitle: titleMap[quizId] || 'FF Hard Quiz',
+        userId: String(data.userId || safeUid),
+        ign: String(data.ign || 'Player'),
+        freeFireUid: String(data.freeFireUid || ''),
+        avatarUrl: data.avatarUrl ? String(data.avatarUrl) : undefined,
+        entryFeePaid: Number(data.entryFeePaid) || 0,
+        status: (data.status === 'completed' ? 'completed' : 'playing') as 'playing' | 'completed',
+        correctCount: Number(data.correctCount) || 0,
+        totalQuestions: Number(data.totalQuestions) || 10,
+        totalTimeMs: Number(data.totalTimeMs) || 0,
+        score: Number(data.score) || 0,
+        tabSwitches: Number(data.tabSwitches) || 0,
+        prizePaid: Boolean(data.prizePaid),
+        prizeAmount: Number(data.prizeAmount) || 0,
+        refunded: Boolean(data.refunded),
+        createdAt: data.createdAt,
+        completedAt: data.completedAt,
+      };
+    });
+    return items.sort(
+      (a, b) => (toMs(b.completedAt) || toMs(b.createdAt)) - (toMs(a.completedAt) || toMs(a.createdAt))
+    );
+  } catch (err) {
+    console.warn('loadUserQuizHistory error:', err);
+    return [];
+  }
+}
+
 export async function saveQuizTournamentAdmin(input: {
   id?: string;
   title: string;

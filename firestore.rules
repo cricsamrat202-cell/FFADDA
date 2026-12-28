@@ -909,7 +909,7 @@ service cloud.firestore {
     // Free Fire Hard Quiz Entries & Leaderboard (no PII stored)
     match /quiz_entries/{entryId} {
       allow get: if isValidId(entryId);
-      allow list: if resource.data.status in ['playing', 'completed'] || isAdmin();
+      allow list: if resource.data.status in ['playing', 'completed'] || (isSignedIn() && resource.data.userId == request.auth.uid) || isAdmin();
       allow create: if isSignedIn() && isValidId(entryId) && isValidQuizEntry(incoming())
         && (
           isAdmin()
