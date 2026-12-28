@@ -33,6 +33,16 @@ service cloud.firestore {
         val == '' || val.matches('^https://.*') || val.matches('^/src/assets/.*') || val.matches('^/assets/.*')
       );
     }
+    function isSafeAvatar(val) {
+      return isSafeUrl(val) || (
+        val is string && val.size() <= 120000 && (
+          (val.size() >= 24 && val[0:23] == 'data:image/jpeg;base64,')
+          || (val.size() >= 23 && val[0:22] == 'data:image/jpg;base64,')
+          || (val.size() >= 23 && val[0:22] == 'data:image/png;base64,')
+          || (val.size() >= 24 && val[0:23] == 'data:image/webp;base64,')
+        )
+      );
+    }
     function isSafeProofImage(val) {
       return val is string && (
         val == ''
@@ -59,7 +69,7 @@ service cloud.firestore {
         && d.uid is string && isValidId(d.uid)
         && d.ign is string && d.ign.size() >= 2 && d.ign.size() <= 40
         && d.freeFireUid is string && d.freeFireUid.size() >= 5 && d.freeFireUid.size() <= 20 && d.freeFireUid.matches('^[0-9]+$')
-        && (!('avatarUrl' in d) || isSafeUrl(d.avatarUrl))
+        && (!('avatarUrl' in d) || isSafeAvatar(d.avatarUrl))
         && d.referralCode is string && d.referralCode.size() >= 4 && d.referralCode.size() <= 24 && d.referralCode.matches('^[A-Z0-9_\\-]+$')
         && d.matchesPlayed is number && d.matchesPlayed >= 0
         && d.totalKills is number && d.totalKills >= 0

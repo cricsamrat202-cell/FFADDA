@@ -454,6 +454,31 @@ export async function updateProfileInfo(
   }
 }
 
+export async function updatePlayerAvatar(uid: string, avatarUrl: string): Promise<void> {
+  const clean = avatarUrl.trim();
+  const isAllowedUrl =
+    clean.length <= 500 &&
+    (clean === '' ||
+      clean.startsWith('https://') ||
+      clean.startsWith('/src/assets/') ||
+      clean.startsWith('/assets/'));
+  const isAllowedData =
+    clean.length <= 120_000 && /^data:image\/(jpeg|jpg|png|webp);base64,/.test(clean);
+
+  if (!isAllowedUrl && !isAllowedData) {
+    throw new Error('Invalid avatar photo. Please pick a preset avatar or upload a JPG/PNG/WebP image.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'public_profiles', uid), {
+      avatarUrl: clean,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `public_profiles/${uid}`);
+  }
+}
+
 export async function registerForTournament(
   tournament: Tournament,
   profile: PublicProfile,

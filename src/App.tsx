@@ -4,6 +4,7 @@ import { collection, limit, onSnapshot, query, where } from 'firebase/firestore'
 import { Home, Swords, Crosshair, Wallet as WalletIcon, User as UserIcon, Bell, ShieldCheck, Gift, Mail } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
+  ASSETS,
   DEFAULT_DEPOSIT_NOTE,
   DEFAULT_REFERRAL_REWARD,
   DEFAULT_UPI_ID,
@@ -830,7 +831,18 @@ function AppContent() {
                 {unreadNotifications > 0 ? (
                   <Bell className="w-3.5 h-3.5 text-[#A3FF12]" />
                 ) : (
-                  <UserIcon className="w-3.5 h-3.5 text-orange-400" />
+                  <img
+                    src={profile?.avatarUrl || ASSETS.defaultAvatar}
+                    alt=""
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      if (!img.dataset.fallback) {
+                        img.dataset.fallback = '1';
+                        img.src = ASSETS.defaultAvatar;
+                      }
+                    }}
+                    className="w-5 h-5 rounded-full object-cover border border-orange-400/60 shrink-0"
+                  />
                 )}
                 <span className="max-w-[72px] sm:max-w-[110px] truncate">{profile?.ign || t('nav_profile')}</span>
               </button>

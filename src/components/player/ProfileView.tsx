@@ -17,6 +17,8 @@ import {
   X,
   Send,
   Tag,
+  Camera,
+  Upload,
 } from 'lucide-react';
 import {
   signOut,
@@ -28,8 +30,14 @@ import {
 } from 'firebase/auth';
 import { auth } from '../../firebase';
 import type { PrivateUser, PublicProfile, SubView, Wallet } from '../../types';
-import { ASSETS, DEFAULT_TELEGRAM_GROUP_URL, formatDateTime } from '../../lib/constants';
-import { deleteMyAccountData, redeemPromoCode, updateProfileInfo } from '../../lib/firestoreService';
+import { ASSETS, AVATAR_PRESETS, DEFAULT_TELEGRAM_GROUP_URL, formatDateTime } from '../../lib/constants';
+import {
+  deleteMyAccountData,
+  redeemPromoCode,
+  updatePlayerAvatar,
+  updateProfileInfo,
+} from '../../lib/firestoreService';
+import { compressAvatarToDataUrl } from '../../lib/imageUtils';
 import { SafeImage } from '../SafeImage';
 import { PWAInstallButton } from '../PWAInstallButton';
 import { useLanguage } from '../../lib/i18n';
@@ -84,6 +92,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [deleteError, setDeleteError] = useState('');
   const [promoCode, setPromoCode] = useState('');
   const [promoBusy, setPromoBusy] = useState(false);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [selectedAvatar, setSelectedAvatar] = useState('');
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarSaving, setAvatarSaving] = useState(false);
 
   const currentAuthUser = auth.currentUser;
   const providerIds = currentAuthUser?.providerData.map((p) => p.providerId) || [];
@@ -105,6 +117,47 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setPayoutMethod(privateUser?.payoutMethod || 'Demo Payout');
     setPayoutHandle(privateUser?.payoutHandle || '');
     setEditing(true);
+  };
+
+  const openAvatarPicker = () => {
+    setSelectedAvatar(profile?.avatarUrl || ASSETS.defaultAvatar);
+    setAvatarModalOpen(true);
+  };
+
+  const handleAvatarFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setAvatarUploading(true);
+    try {
+      const dataUrl = await compressAvatarToDataUrl(file);
+      setSelectedAvatar(dataUrl);
+      onNotify('Photo ready! Tap "Save Avatar" to apply.', 'info');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to process photo.', 'error');
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleSaveAvatar = async () => {
+    if (!profile) return;
+    const nextAvatar = (selectedAvatar || ASSETS.defaultAvatar).trim();
+    if (nextAvatar === (profile.avatarUrl || ASSETS.defaultAvatar)) {
+      setAvatarModalOpen(false);
+      return;
+    }
+    setAvatarSaving(true);
+    try {
+      await updatePlayerAvatar(profile.uid, nextAvatar);
+      await onRefresh();
+      setAvatarModalOpen(false);
+      onNotify('Avatar updated successfully!', 'success');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to save avatar.', 'error');
+    } finally {
+      setAvatarSaving(false);
+    }
   };
 
   const handleCopyUid = async () => {
@@ -392,11 +445,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       <div className="bg-[#111115] border border-zinc-800 rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <SafeImage
-              src={profile.avatarUrl || ASSETS.defaultAvatar}
-              alt={profile.ign}
-              className="w-16 h-16 rounded-2xl object-cover border border-zinc-700 shrink-0"
-            />
+            <button
+              type="button"
+              onClick={openAvatarPicker}
+              className="relative group shrink-0 rounded-2xl focus:outline-none focus:ring-2 focus:ring-[#A3FF12] cursor-pointer"
+              title="Change Avatar"
+              aria-label="Change Avatar"
+            >
+              <SafeImage
+                src={profile.avatarUrl || ASSETS.defaultAvatar}
+                alt={profile.ign}
+                className="w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-2xl object-cover border-2 border-zinc-700 group-hover:border-[#A3FF12] transition-colors"
+              />
+              <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#A3FF12] text-zinc-950 border-2 border-[#111115] flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
+                <Camera className="w-3.5 h-3.5" />
+              </span>
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs text-zinc-400">
                 <span className="capitalize">{privateUser.role}</span>
@@ -427,6 +491,14 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={openAvatarPicker}
+              className="h-10 px-3.5 rounded-xl bg-[#A3FF12]/10 border border-[#A3FF12]/40 hover:bg-[#A3FF12]/20 text-xs font-semibold text-[#A3FF12] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              Change Avatar
+            </button>
             {!editing && (
               <button
                 type="button"
@@ -834,6 +906,138 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Avatar Picker Modal */}
+      {avatarModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="avatar-picker-title"
+          onClick={() => {
+            if (!avatarSaving && !avatarUploading) setAvatarModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[#111115] border border-zinc-800 rounded-2xl p-5 sm:p-6 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="avatar-picker-title" className="text-xl font-display font-bold text-zinc-100 flex items-center gap-2">
+                  <Camera className="w-5 h-5 text-[#A3FF12]" />
+                  Choose Your Avatar
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Pick a gaming avatar or upload your own photo from gallery.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={avatarSaving || avatarUploading}
+                onClick={() => setAvatarModalOpen(false)}
+                aria-label="Close avatar picker"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 cursor-pointer shrink-0 disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Live Preview */}
+            <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-[#09090B] border border-zinc-800">
+              <div className="relative shrink-0">
+                <SafeImage
+                  src={selectedAvatar || profile.avatarUrl || ASSETS.defaultAvatar}
+                  alt="Selected Avatar Preview"
+                  className="w-20 h-20 rounded-2xl object-cover border-2 border-[#A3FF12]"
+                />
+                {selectedAvatar.startsWith('data:image/') && (
+                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-orange-500 text-zinc-950 text-[9px] font-bold uppercase tracking-wide whitespace-nowrap">
+                    Custom
+                  </span>
+                )}
+              </div>
+              <div className="min-w-0 flex-1 space-y-2">
+                <p className="text-sm font-semibold text-zinc-100 truncate">{profile.ign}</p>
+                <label className={`inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-zinc-900 border border-zinc-700 hover:border-orange-500/60 hover:bg-zinc-800 text-xs font-semibold text-zinc-100 transition-colors cursor-pointer ${avatarUploading || avatarSaving ? 'opacity-50 pointer-events-none' : ''}`}>
+                  <Upload className="w-3.5 h-3.5 text-orange-400" />
+                  {avatarUploading ? 'Processing...' : 'Upload Photo'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleAvatarFileSelect}
+                    disabled={avatarUploading || avatarSaving}
+                    className="sr-only"
+                  />
+                </label>
+                <p className="text-[10px] text-zinc-500">JPG, PNG or WebP · Auto-cropped square</p>
+              </div>
+            </div>
+
+            {/* Preset Gaming Avatars */}
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                Esports Avatars ({AVATAR_PRESETS.length})
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+                {AVATAR_PRESETS.map((preset) => {
+                  const active = (selectedAvatar || profile.avatarUrl || ASSETS.defaultAvatar) === preset.url;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={avatarSaving || avatarUploading}
+                      onClick={() => setSelectedAvatar(preset.url)}
+                      className={`group relative rounded-xl p-1.5 border text-center transition-all cursor-pointer disabled:opacity-50 ${
+                        active
+                          ? 'border-[#A3FF12] bg-[#A3FF12]/10 ring-1 ring-[#A3FF12]'
+                          : 'border-zinc-800 bg-[#09090B] hover:border-zinc-600'
+                      }`}
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden rounded-lg">
+                        <SafeImage
+                          src={preset.url}
+                          alt={preset.label}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                        />
+                        {active && (
+                          <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#A3FF12] text-zinc-950 flex items-center justify-center shadow">
+                            <Check className="w-3 h-3 stroke-[3]" />
+                          </span>
+                        )}
+                      </div>
+                      <span className={`block mt-1.5 text-[10px] font-semibold truncate ${active ? 'text-[#A3FF12]' : 'text-zinc-300'}`}>
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-zinc-800">
+              <button
+                type="button"
+                disabled={avatarSaving || avatarUploading}
+                onClick={() => setAvatarModalOpen(false)}
+                className="h-10 px-4 rounded-xl bg-zinc-900 border border-zinc-800 text-xs font-medium text-zinc-300 hover:bg-zinc-800 cursor-pointer disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={avatarSaving || avatarUploading}
+                onClick={() => void handleSaveAvatar()}
+                className="h-10 px-5 rounded-xl bg-[#A3FF12] hover:bg-[#b5ff3b] disabled:opacity-50 text-zinc-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {avatarSaving ? 'Saving...' : 'Save Avatar'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -11,6 +11,22 @@ export const ASSETS = {
   defaultAvatar: '/src/assets/images/avatar_pro_player_1797613730977.jpg',
 };
 
+export interface AvatarPreset {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export const AVATAR_PRESETS: AvatarPreset[] = [
+  { id: 'pro', label: 'Pro Striker', url: '/src/assets/images/avatar_pro_player_1797613730977.jpg' },
+  { id: 'ninja', label: 'Neon Ninja', url: '/src/assets/images/avatar_neon_ninja_1798492407075.jpg' },
+  { id: 'skull', label: 'Fire Skull', url: '/src/assets/images/avatar_fire_skull_1798492409091.jpg' },
+  { id: 'cyber', label: 'Cyber Queen', url: '/src/assets/images/avatar_cyber_queen_1798492409207.jpg' },
+  { id: 'wolf', label: 'Golden Wolf', url: '/src/assets/images/avatar_golden_wolf_1798492410041.jpg' },
+  { id: 'reaper', label: 'Purple Reaper', url: '/src/assets/images/avatar_purple_reaper_1798492409463.jpg' },
+  { id: 'emerald', label: 'Emerald Ghost', url: '/src/assets/images/avatar_emerald_striker_1798492408797.jpg' },
+];
+
 export const DEFAULT_UPI_ID = 'cricsamrat202-5@okicici';
 export const LEGACY_UPI_IDS = new Set(['cricsamrat202@okaxis']);
 export const DEFAULT_UPI_QR_URL = '/assets/upi-qr-ffadda.jpg';
