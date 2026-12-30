@@ -49,6 +49,7 @@ import { ToastStack, type ToastMessage } from './components/Toast';
 import { WhatsAppWidget } from './components/WhatsAppWidget';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { HomeView } from './components/player/HomeView';
+import { LandingView } from './components/LandingView';
 import { TournamentDetailModal } from './components/player/TournamentDetailModal';
 import { LanguageProvider, LanguageSelector, useLanguage } from './lib/i18n';
 import { ThemeSelector } from './lib/theme';
@@ -186,6 +187,33 @@ function isKillsUrl(): boolean {
   );
 }
 
+function isLandingUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = window.location.pathname.replace(/\/+$/, '');
+  const params = new URLSearchParams(window.location.search);
+  return (
+    path === '/welcome' ||
+    path === '/landing' ||
+    params.get('view') === 'welcome' ||
+    params.get('view') === 'landing'
+  );
+}
+
+function getInitialShortcutTab(): PlayerTab {
+  if (typeof window === 'undefined') return 'home';
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  if (tab === 'tournaments' || tab === 'matches' || tab === 'wallet' || tab === 'profile') {
+    return tab;
+  }
+  return 'home';
+}
+
+function hasShortcutDeepLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return Boolean(params.get('tab') || params.get('view') === 'quiz');
+}
+
 function AppContent() {
   const { t } = useLanguage();
   const [authReady, setAuthReady] = useState(false);
@@ -198,10 +226,26 @@ function AppContent() {
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<PlayerTab>('home');
-  const [subView, setSubView] = useState<SubView>(() =>
-    isAdminUrl() ? 'admin' : isKillsUrl() ? 'kills' : null
-  );
+  const [activeTab, setActiveTab] = useState<PlayerTab>(() => getInitialShortcutTab());
+  const [subView, setSubView] = useState<SubView>(() => {
+    if (isAdminUrl()) return 'admin';
+    if (isKillsUrl()) return 'kills';
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('view') === 'quiz') {
+      return 'quiz';
+    }
+    return null;
+  });
+  const [showLanding, setShowLanding] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (isAdminUrl() || isKillsUrl()) return false;
+    if (isLandingUrl()) return true;
+    if (hasShortcutDeepLink()) return false;
+    try {
+      return window.sessionStorage.getItem('ffadda_entered_arena') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [adminCheckDone, setAdminCheckDone] = useState(false);
   const [adminUnlockedUid, setAdminUnlockedUid] = useState<string | null>(null);
   const [selectedTournament, setSelectedTournament] = useState<Tournament | null>(null);
@@ -447,6 +491,14 @@ function AppContent() {
       setFbUser(user);
       setEmailVerifiedOverride(Boolean(user?.emailVerified));
       setAuthReady(true);
+      if (user && !isLandingUrl()) {
+        setShowLanding(false);
+        try {
+          window.sessionStorage.setItem('ffadda_entered_arena', '1');
+        } catch {
+          // ignore storage errors
+        }
+      }
       if (!user) setAdminCheckDone(true);
       else setAdminCheckDone(false);
       void refreshPlayer(user);
@@ -456,7 +508,19 @@ function AppContent() {
 
   useEffect(() => {
     const onPopState = () => {
-      setSubView(isAdminUrl() ? 'admin' : null);
+      if (isAdminUrl()) {
+        setSubView('admin');
+        setShowLanding(false);
+      } else if (isKillsUrl()) {
+        setSubView('kills');
+        setShowLanding(false);
+      } else if (isLandingUrl()) {
+        setSubView(null);
+        setShowLanding(true);
+      } else {
+        setSubView(null);
+        setShowLanding(false);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -545,7 +609,7 @@ function AppContent() {
       ? 'FF ADDA Admin – Owner Control Panel'
       : isKills
         ? 'FF ADDA Kills – Team & Prize Calculator'
-        : 'FF ADDA – Free Fire Esports Tournament & UPI Wallet App';
+        : 'FF ADDA – Free Fire Custom Tournaments & Quiz Arena';
     const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
     if (appleTitle) {
       appleTitle.setAttribute('content', isAdm ? 'FF Admin' : isKills ? 'FF Kills' : 'FF ADDA');
@@ -719,6 +783,65 @@ function AppContent() {
             onNotify={notify}
           />
         </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  const enterArenaFromLanding = (tab: PlayerTab = 'home', sub: SubView = null) => {
+    try {
+      window.sessionStorage.setItem('ffadda_entered_arena', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setShowLanding(false);
+    setActiveTab(tab);
+    setSubView(sub);
+    if (typeof window !== 'undefined' && isLandingUrl()) {
+      window.history.pushState({}, '', '/');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openLandingPage = () => {
+    setShowLanding(true);
+    setSubView(null);
+    if (typeof window !== 'undefined' && !isLandingUrl()) {
+      window.history.pushState({}, '', '/welcome');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (showLanding) {
+    return (
+      <ErrorBoundary resetKey="landing_page">
+        <ToastStack items={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
+        <LandingView
+          config={config}
+          tournaments={tournaments}
+          signupBonusAmount={effectiveSignupBonus}
+          signedIn={Boolean(fbUser)}
+          onEnterArena={enterArenaFromLanding}
+          onOpenAuth={(mode) => {
+            openAuth(mode);
+          }}
+        />
+        <OfflineIndicator />
+        <AuthModal
+          open={authOpen}
+          onClose={() => {
+            setAuthOpen(false);
+            if (auth.currentUser?.emailVerified) {
+              setEmailVerifiedOverride(true);
+            }
+          }}
+          onNotify={notify}
+          signupBonusAmount={effectiveSignupBonus}
+          initialMode={authInitialMode}
+          onAuthSuccess={() => {
+            enterArenaFromLanding('home', null);
+            if (auth.currentUser) void refreshPlayer(auth.currentUser);
+          }}
+        />
       </ErrorBoundary>
     );
   }
@@ -1089,6 +1212,9 @@ function AppContent() {
         <div className="max-w-7xl mx-auto px-6 flex flex-wrap items-center justify-between gap-4">
           <p>© {new Date().getFullYear()} FF ADDA · {config.livePaymentsEnabled !== false ? 'Live UPI Verification Mode · Verified by Admin.' : 'Demo Payment Mode active.'}</p>
           <div className="flex items-center gap-5">
+            <button type="button" onClick={openLandingPage} className="hover:text-zinc-200 cursor-pointer">
+              App &amp; Overview
+            </button>
             <button type="button" onClick={() => openSubView('legal')} className="hover:text-zinc-200 cursor-pointer">
               Terms & Privacy
             </button>

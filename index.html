@@ -3,46 +3,64 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>FF ADDA – Free Fire Esports Tournament & UPI Wallet App</title>
+    <title>FF ADDA – Free Fire Custom Tournaments &amp; Quiz Arena</title>
     <meta
       name="description"
-      content="Join FF ADDA for competitive Free Fire Solo, Duo, and Squad tournaments with protected room IDs, live leaderboards, and instant UPI deposits & payouts."
+      content="Play Free Fire Solo, Duo &amp; Squad custom tournaments and speed-based Hard Quiz battles on FF ADDA. Protected Room IDs, live leaderboards &amp; fast UPI wallet."
     />
     <meta
       name="keywords"
-      content="FF ADDA, FF Adda, ff adda, ff adda app, Free Fire tournament, Free Fire esports, FF tournament app, Free Fire Solo Duo Squad, Free Fire room ID"
+      content="FF ADDA, FF Adda, ff adda, ff adda app, Free Fire tournament, Free Fire custom room, Free Fire esports, FF quiz tournament, Free Fire tournament app India"
     />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
     <meta name="author" content="FF ADDA" />
     <meta name="application-name" content="FF ADDA" />
+
+    <!-- OpenGraph / WhatsApp / Facebook Share Card -->
     <meta property="og:site_name" content="FF ADDA" />
-    <meta property="og:title" content="FF ADDA – Free Fire Esports Tournament & UPI Wallet App" />
-    <meta
-      property="og:description"
-      content="Join FF ADDA for competitive Free Fire Solo, Duo, and Squad tournaments with protected room IDs, live leaderboards, and instant UPI deposits & payouts."
-    />
+    <meta property="og:locale" content="en_IN" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://ffadda.vercel.app/" />
-    <meta property="og:image" content="/pwa-512x512.png" />
-    <link rel="canonical" href="https://ffadda.vercel.app/" />
+    <meta property="og:title" content="FF ADDA – Free Fire Custom Tournaments &amp; Quiz Arena" />
+    <meta
+      property="og:description"
+      content="Join daily Free Fire Solo, Duo &amp; Squad custom rooms and speed-based Hard Quiz tournaments. Protected Room IDs, live leaderboards &amp; verified UPI payouts."
+    />
+    <meta property="og:image" content="https://ffadda.vercel.app/pwa-512x512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:image:alt" content="FF ADDA Free Fire Tournament App" />
+
+    <!-- Twitter / X Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="FF ADDA – Free Fire Esports Tournament & UPI Wallet App" />
+    <meta name="twitter:title" content="FF ADDA – Free Fire Custom Tournaments &amp; Quiz Arena" />
     <meta
       name="twitter:description"
-      content="Play Free Fire Solo, Duo, and Squad tournaments on FF ADDA with live leaderboards, room access control, and fast UPI wallet support."
+      content="Compete in Free Fire Solo, Duo &amp; Squad custom rooms and speed-based Hard Quiz tournaments with verified UPI wallet support."
     />
-    <meta name="twitter:image" content="/pwa-512x512.png" />
-    <meta name="theme-color" content="#09090B" />
+    <meta name="twitter:image" content="https://ffadda.vercel.app/pwa-512x512.png" />
+
+    <link rel="canonical" href="https://ffadda.vercel.app/" />
+
+    <!-- PWA / Installable App Meta Tags -->
+    <meta name="theme-color" content="#060711" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="FF ADDA" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/pwa-512x512.png" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Structured Data (JSON-LD) for Google Rich Results -->
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -50,21 +68,67 @@
           {
             "@type": "WebSite",
             "name": "FF ADDA",
-            "alternateName": ["FF Adda", "ff adda", "FF ADDA Esports"]
+            "alternateName": ["FF Adda", "ff adda", "FF ADDA Esports"],
+            "url": "https://ffadda.vercel.app/"
+          },
+          {
+            "@type": "Organization",
+            "name": "FF ADDA",
+            "url": "https://ffadda.vercel.app/",
+            "logo": "https://ffadda.vercel.app/pwa-512x512.png"
           },
           {
             "@type": "WebApplication",
             "name": "FF ADDA",
-            "alternateName": "FF Adda",
+            "alternateName": "FF Adda App",
+            "url": "https://ffadda.vercel.app/",
             "applicationCategory": "GameApplication",
-            "operatingSystem": "All",
-            "description": "Mobile-first Free Fire esports tournament platform featuring Solo, Duo, and Squad brackets, protected room IDs, live leaderboards, and UPI wallet verification.",
-            "image": "/pwa-512x512.png",
+            "operatingSystem": "Android, iOS, Windows, macOS",
+            "browserRequirements": "Requires JavaScript. Installable as a Progressive Web App.",
+            "description": "Free Fire custom tournament and skill-based Hard Quiz arena with Solo, Duo, and Squad lobbies, protected Room IDs, live leaderboards, and verified UPI wallet payouts.",
+            "image": "https://ffadda.vercel.app/pwa-512x512.png",
             "offers": {
               "@type": "Offer",
               "price": "0",
               "priceCurrency": "INR"
             }
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How do I join a tournament?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Select Solo, Duo, or Squad under Tournaments, confirm your Free Fire UID, and tap Register. Duplicate entries are automatically blocked."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do Room ID and Password work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Credentials appear inside My Matches once the organizer publishes them. Only confirmed players can read them."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do payments and prizes work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Add balance using the official UPI / QR code and submit your UTR number. After admin verification, balance is credited to your wallet and prizes can be withdrawn to your UPI or bank account."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How are leaderboard points scored?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Each elimination gives 1 kill point, added to placement points from 12 (1st) down to 1 (10th)."
+                }
+              }
+            ]
           }
         ]
       }
@@ -72,6 +136,12 @@
   </head>
   <body class="bg-[#09090B] text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-200">
     <div id="root"></div>
+    <noscript>
+      <div style="padding:24px;color:#f4f4f5;background:#09090b;font-family:sans-serif;text-align:center;">
+        <h1>FF ADDA – Free Fire Custom Tournaments &amp; Quiz Arena</h1>
+        <p>Please enable JavaScript to browse Free Fire tournaments, join Hard Quiz battles, and install the FF ADDA app.</p>
+      </div>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

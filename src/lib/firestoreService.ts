@@ -1237,191 +1237,114 @@ export async function recordReferralByCode(
   }
 }
 
+const DEMO_TOURNAMENT_IDS = new Set([
+  'tourney_bermuda_finals',
+  'tourney_solo_rush',
+  'tourney_duo_inferno',
+  'tourney_sunday_showdown',
+]);
+
+export function isDemoTournamentId(id?: string | null): boolean {
+  return Boolean(id && DEMO_TOURNAMENT_IDS.has(id));
+}
+
+export function isDemoLeaderboardEntry(entry: { id?: string; userId?: string; tournamentId?: string }): boolean {
+  const id = String(entry.id || '');
+  const uid = String(entry.userId || '');
+  const tid = String(entry.tournamentId || '');
+  return (
+    id.startsWith('lb_demo_') ||
+    uid.startsWith('demo_player_') ||
+    DEMO_TOURNAMENT_IDS.has(tid)
+  );
+}
+
+/** Permanently disabled so fake demo tournaments, kills, or prizes are never auto-created. */
 export async function seedDemoCatalog(): Promise<void> {
+  throw new Error('Demo catalog seeding is permanently disabled to keep live data clean.');
+}
+
+/** Deletes any leftover demo tournaments and orphan demo leaderboard entries from Firestore. */
+export async function cleanupDemoSeedDataAdmin(): Promise<{ removedTournaments: number; removedLeaderboards: number }> {
+  const admin = auth.currentUser;
+  if (!admin) return { removedTournaments: 0, removedLeaderboards: 0 };
+
+  let removedTournaments = 0;
+  let removedLeaderboards = 0;
+
+  try {
+    const [tSnap, lbSnap] = await Promise.all([
+      getDocs(query(collection(db, 'tournaments'), limit(120))),
+      getDocs(query(collection(db, 'leaderboards'), limit(150))),
+    ]);
+
+    const batch = writeBatch(db);
+    let ops = 0;
+
+    for (const d of tSnap.docs) {
+      if (isDemoTournamentId(d.id)) {
+        batch.delete(d.ref);
+        removedTournaments += 1;
+        ops += 1;
+      }
+    }
+
+    for (const d of lbSnap.docs) {
+      const data = d.data() as Partial<LeaderboardEntry>;
+      if (isDemoLeaderboardEntry({ id: d.id, userId: data.userId, tournamentId: data.tournamentId })) {
+        batch.delete(d.ref);
+        removedLeaderboards += 1;
+        ops += 1;
+      }
+    }
+
+    if (ops > 0) {
+      await batch.commit();
+      invalidatePublicCache();
+      await logAudit(
+        'config_action',
+        'Cleaned Demo Data',
+        'platform',
+        `Deleted ${removedTournaments} demo tournament(s) and ${removedLeaderboards} demo leaderboard row(s).`
+      );
+    }
+
+    try {
+      await updateDoc(doc(db, 'app_config', 'platform'), {
+        demoDataSeeded: false,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // ignore if config doc doesn't exist yet
+    }
+  } catch (err) {
+    console.warn('cleanupDemoSeedDataAdmin warning:', err);
+  }
+
+  return { removedTournaments, removedLeaderboards };
+}
+
+/** Wipes all leaderboard rows (kills & prize distribution reset to 0). */
+export async function adminResetAllLeaderboards(): Promise<number> {
   const admin = auth.currentUser;
   if (!admin) throw new Error('Admin sign-in required.');
 
-  const now = Date.now();
-  const h = (hrs: number) => new Date(now + hrs * 3_600_000).toISOString();
+  const snap = await getDocs(query(collection(db, 'leaderboards'), limit(200)));
+  if (snap.empty) return 0;
 
   const batch = writeBatch(db);
-
-  const tournaments: Array<Omit<Tournament, 'createdAt' | 'updatedAt'>> = [
-    {
-      id: 'tourney_bermuda_finals',
-      title: 'Bermuda Apex Squad Finals',
-      mode: 'Squad',
-      mapName: 'Bermuda',
-      entryType: 'Free',
-      entryFee: 0,
-      prizePool: 10000,
-      perKillReward: 25,
-      maxSlots: 48,
-      filledSlots: 32,
-      status: 'Upcoming',
-      matchStartAt: h(3),
-      registrationCloseAt: h(2.5),
-      roomRevealAt: h(2.75),
-      bannerUrl: ASSETS.squadBanner,
-      rules: 'No emulators or third-party scripts. Team tags must match registration. Room ID unlocks 15 minutes before start.',
-      featured: true,
-      createdBy: admin.uid,
-    },
-    {
-      id: 'tourney_solo_rush',
-      title: 'Night Ops Solo Rush #14',
-      mode: 'Solo',
-      mapName: 'Purgatory',
-      entryType: 'Free',
-      entryFee: 0,
-      prizePool: 2500,
-      perKillReward: 15,
-      maxSlots: 48,
-      filledSlots: 19,
-      status: 'Upcoming',
-      matchStartAt: h(6),
-      registrationCloseAt: h(5.5),
-      roomRevealAt: h(5.75),
-      bannerUrl: ASSETS.soloBanner,
-      rules: 'Single player lobby. Teaming results in permanent account ban. Keep recording on for dispute review.',
-      featured: false,
-      createdBy: admin.uid,
-    },
-    {
-      id: 'tourney_duo_inferno',
-      title: 'Kalahari Duo Inferno Cup',
-      mode: 'Duo',
-      mapName: 'Kalahari',
-      entryType: 'Free',
-      entryFee: 0,
-      prizePool: 5000,
-      perKillReward: 20,
-      maxSlots: 48,
-      filledSlots: 41,
-      status: 'Live',
-      matchStartAt: h(-0.5),
-      registrationCloseAt: h(-1),
-      roomRevealAt: h(-0.75),
-      bannerUrl: ASSETS.duoBanner,
-      rules: 'Standard competitive points: 1 pt/kill + placement scale. Disconnects are not re-hosted.',
-      featured: false,
-      createdBy: admin.uid,
-    },
-    {
-      id: 'tourney_sunday_showdown',
-      title: 'Weekend Squad Showdown (Demo)',
-      mode: 'Squad',
-      mapName: 'Nexterra',
-      entryType: 'Free',
-      entryFee: 0,
-      prizePool: 15000,
-      perKillReward: 30,
-      maxSlots: 48,
-      filledSlots: 48,
-      status: 'Completed',
-      matchStartAt: h(-24),
-      registrationCloseAt: h(-25),
-      roomRevealAt: h(-24.25),
-      bannerUrl: ASSETS.heroBanner,
-      rules: 'Completed exhibition lobby used for leaderboard scoring demonstration.',
-      featured: false,
-      createdBy: admin.uid,
-    },
-  ];
-
-  for (const t of tournaments) {
-    const { id, ...data } = t;
-    batch.set(doc(db, 'tournaments', id), {
-      ...data,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+  for (const d of snap.docs) {
+    batch.delete(d.ref);
   }
-
-  const sampleLb: Array<Omit<LeaderboardEntry, 'updatedAt'>> = [
-    {
-      id: 'lb_demo_1',
-      tournamentId: 'tourney_sunday_showdown',
-      tournamentTitle: 'Weekend Squad Showdown (Demo)',
-      userId: 'demo_player_1',
-      ign: 'BLAZE_IND',
-      freeFireUid: '184920331',
-      kills: 11,
-      killPoints: 11,
-      placementRank: 1,
-      placementPoints: 12,
-      totalPoints: 23,
-      prizeAwarded: 5000,
-      published: true,
-    },
-    {
-      id: 'lb_demo_2',
-      tournamentId: 'tourney_sunday_showdown',
-      tournamentTitle: 'Weekend Squad Showdown (Demo)',
-      userId: 'demo_player_2',
-      ign: 'SHADOW_OP',
-      freeFireUid: '293847110',
-      kills: 8,
-      killPoints: 8,
-      placementRank: 2,
-      placementPoints: 9,
-      totalPoints: 17,
-      prizeAwarded: 3000,
-      published: true,
-    },
-    {
-      id: 'lb_demo_3',
-      tournamentId: 'tourney_sunday_showdown',
-      tournamentTitle: 'Weekend Squad Showdown (Demo)',
-      userId: 'demo_player_3',
-      ign: 'VIPER_X',
-      freeFireUid: '402918374',
-      kills: 7,
-      killPoints: 7,
-      placementRank: 3,
-      placementPoints: 8,
-      totalPoints: 15,
-      prizeAwarded: 1500,
-      published: true,
-    },
-  ];
-
-  for (const entry of sampleLb) {
-    const { id, ...data } = entry;
-    batch.set(doc(db, 'leaderboards', id), {
-      ...data,
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  batch.set(doc(db, 'app_config', 'platform'), {
-    whatsappNumber: DEFAULT_WHATSAPP_NUMBER,
-    whatsappDefaultMessage: DEFAULT_WHATSAPP_MESSAGE,
-    referralRewardAmount: DEFAULT_REFERRAL_REWARD,
-    paidTournamentsEnabled: true,
-    cashPrizesEnabled: true,
-    upiId: DEFAULT_UPI_ID,
-    upiPayeeName: DEFAULT_UPI_PAYEE,
-    customQrUrl: DEFAULT_UPI_QR_URL,
-    minDeposit: 10,
-    maxDeposit: 50000,
-    minWithdrawal: 50,
-    livePaymentsEnabled: true,
-    depositNote: DEFAULT_DEPOSIT_NOTE,
-    complianceChecks: {
-      indianStateLawsVerified: true,
-      age18PolicyAccepted: true,
-      paymentGatewayApproved: true,
-      garenaRulesVerified: true,
-      legalDocsPublished: true,
-    },
-    aiModeLabel: 'Server API',
-    demoDataSeeded: true,
-    updatedAt: serverTimestamp(),
-  });
-
   await batch.commit();
-  await logAudit('config_action', 'Seeded Demo Catalog', 'platform', 'Seeded sample tournaments, leaderboard entries, and platform config.');
+  invalidatePublicCache();
+  await logAudit(
+    'result_action',
+    'Reset Kills & Prize Distribution',
+    'leaderboards',
+    `Cleared ${snap.size} leaderboard row(s); kills and prize distribution reset to 0.`
+  );
+  return snap.size;
 }
 
 export async function loadTournaments(forceRefresh = false): Promise<Tournament[]> {
@@ -1435,7 +1358,9 @@ export async function loadTournaments(forceRefresh = false): Promise<Tournament[
       limit(40)
     );
     const snap = await getDocs(q);
-    const data = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+    const data = snap.docs
+      .filter((d) => !isDemoTournamentId(d.id))
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
     publicCache.tournaments = { data, expiresAt: Date.now() + 15_000 };
     return data;
   } catch {
@@ -1447,7 +1372,9 @@ export async function loadAllTournamentsAdmin(): Promise<Tournament[]> {
   try {
     const q = query(collection(db, 'tournaments'), limit(80));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
+    return snap.docs
+      .filter((d) => !isDemoTournamentId(d.id))
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) }));
   } catch {
     return [];
   }
@@ -1484,6 +1411,7 @@ export async function loadPublicLeaderboard(forceRefresh = false): Promise<Leade
     const snap = await getDocs(q);
     const list = snap.docs
       .map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }))
+      .filter((entry) => !isDemoLeaderboardEntry(entry))
       .sort((a, b) => (Number(b.totalPoints) || 0) - (Number(a.totalPoints) || 0));
     publicCache.leaderboard = { data: list, expiresAt: Date.now() + 30_000 };
     return list;
@@ -1635,7 +1563,9 @@ export async function loadAdminBundle(): Promise<{
     res.status === 'fulfilled' ? res.value.docs : [];
 
   return {
-    tournaments: docsOf(tS).map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) })),
+    tournaments: docsOf(tS)
+      .filter((d) => !isDemoTournamentId(d.id))
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<Tournament, 'id'>) })),
     users: docsOf(uS).map((d) => d.data() as PrivateUser),
     profiles: docsOf(pS).map((d) => d.data() as PublicProfile),
     wallets: docsOf(walS).map((d) => d.data() as Wallet),
@@ -1643,7 +1573,9 @@ export async function loadAdminBundle(): Promise<{
     withdrawals: docsOf(wS).map((d) => ({ id: d.id, ...(d.data() as Omit<WithdrawalRequest, 'id'>) })),
     referrals: docsOf(rS).map((d) => ({ id: d.id, ...(d.data() as Omit<ReferralRecord, 'id'>) })),
     tickets: docsOf(supS).map((d) => ({ id: d.id, ...(d.data() as Omit<SupportRequest, 'id'>) })),
-    leaderboards: docsOf(lbS).map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) })),
+    leaderboards: docsOf(lbS)
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LeaderboardEntry, 'id'>) }))
+      .filter((entry) => !isDemoLeaderboardEntry(entry)),
     auditLogs: docsOf(logS).map((d) => ({ id: d.id, ...(d.data() as Omit<SecurityAuditLog, 'id'>) })),
     securityReports: docsOf(repS).map((d) => d.data() as SecurityScanReport),
   };
@@ -1763,9 +1695,25 @@ export async function loadTournamentRegistrationsAdmin(
 
 export async function deleteTournamentAdmin(tournamentId: string): Promise<void> {
   try {
-    await deleteDoc(doc(db, 'tournaments', tournamentId));
+    const linkedLb = await getDocs(
+      query(collection(db, 'leaderboards'), where('tournamentId', '==', tournamentId), limit(200))
+    ).catch(() => null);
+
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'tournaments', tournamentId));
+    if (linkedLb && !linkedLb.empty) {
+      for (const lbDoc of linkedLb.docs) {
+        batch.delete(lbDoc.ref);
+      }
+    }
+    await batch.commit();
     invalidatePublicCache();
-    await logAudit('tournament_action', 'Deleted Tournament', tournamentId, `Deleted tournament ${tournamentId}.`);
+    await logAudit(
+      'tournament_action',
+      'Deleted Tournament',
+      tournamentId,
+      `Deleted tournament ${tournamentId}${linkedLb && !linkedLb.empty ? ` and ${linkedLb.size} linked leaderboard row(s)` : ''}.`
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `tournaments/${tournamentId}`);
   }

@@ -16,7 +16,7 @@
       ]
     },
     {
-      "source": "/(index.html|sw.js|sw-notif-click.js|manifest.webmanifest|manifest-admin.webmanifest|manifest-kills.webmanifest|admin|kills)",
+      "source": "/(index.html|sw.js|sw-notif-click.js|manifest.webmanifest|manifest-admin.webmanifest|manifest-kills.webmanifest|robots.txt|sitemap.xml|admin|kills|welcome)",
       "headers": [
         {
           "key": "Cache-Control",

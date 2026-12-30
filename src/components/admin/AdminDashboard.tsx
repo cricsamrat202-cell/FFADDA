@@ -14,7 +14,6 @@ import {
   Settings,
   Plus,
   Trash2,
-  Database,
   Edit3,
   Star,
   Upload,
@@ -76,6 +75,8 @@ import {
   adminAdjustWalletBalance,
   adminApproveReferralWithCredit,
   adminCancelAndRefundTournament,
+  adminResetAllLeaderboards,
+  cleanupDemoSeedDataAdmin,
   deleteTournamentAdmin,
   loadAdminBundle,
   loadAdmins,
@@ -83,7 +84,6 @@ import {
   logAudit,
   savePlatformConfig,
   saveRoomCredentials,
-  seedDemoCatalog,
   sendUserNotification,
 } from '../../lib/firestoreService';
 import { AdminPaymentsPanel } from './AdminPaymentsPanel';
@@ -238,6 +238,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const refreshingRef = useRef(false);
   const refreshStartedAtRef = useRef(0);
   const lastSyncAtRef = useRef(0);
+  const demoCleanedRef = useRef(false);
+  const [confirmResetStats, setConfirmResetStats] = useState(false);
+  const [resettingStats, setResettingStats] = useState(false);
 
   const refresh = async (forceToken = false) => {
     const now = Date.now();
@@ -299,7 +302,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   useEffect(() => {
-    void refresh();
+    const init = async () => {
+      await refresh();
+      if (!demoCleanedRef.current) {
+        demoCleanedRef.current = true;
+        const cleaned = await cleanupDemoSeedDataAdmin();
+        if (cleaned.removedTournaments > 0 || cleaned.removedLeaderboards > 0) {
+          onNotify(
+            `Cleaned ${cleaned.removedTournaments} demo tournament(s) & ${cleaned.removedLeaderboards} demo leaderboard row(s).`,
+            'success'
+          );
+          await Promise.all([refresh(), onPlatformRefresh()]);
+        }
+      }
+    };
+    void init();
   }, []);
 
   // Automatically refresh Auth token & re-sync when Admin Panel wakes up after idle / sleep
@@ -468,13 +485,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     onNotify(ok ? 'Test phone alert sent!' : 'Enable notifications first.', ok ? 'success' : 'info');
   };
 
-  const handleSeed = async () => {
+  const handleResetKillsAndPrizes = async () => {
+    setResettingStats(true);
     try {
-      await seedDemoCatalog();
+      const removed = await adminResetAllLeaderboards();
+      setConfirmResetStats(false);
       await Promise.all([refresh(), onPlatformRefresh()]);
-      onNotify('Catalog seeded to Firestore.', 'success');
+      onNotify(
+        removed > 0
+          ? `Reset complete! Cleared ${removed} entry/entries — Kills & Prize Distribution are now 0.`
+          : 'Kills & Prize Distribution are already 0.',
+        'success'
+      );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Seeding failed.', 'error');
+      onNotify(err instanceof Error ? err.message : 'Reset failed.', 'error');
+    } finally {
+      setResettingStats(false);
     }
   };
 
@@ -1041,15 +1067,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   Edit UPI / QR
                 </button>
-                {tournaments.length === 0 && (
+                {(totalKillsLogged > 0 || totalPrizeDist > 0) && !confirmResetStats && (
                   <button
                     type="button"
-                    onClick={handleSeed}
-                    className="h-10 px-4 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-[#A3FF12] font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+                    onClick={() => setConfirmResetStats(true)}
+                    className="h-10 px-4 rounded-xl bg-red-500/15 border border-red-500/40 hover:bg-red-500/25 text-red-300 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Database className="w-4 h-4" />
-                    Load Catalog
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset Kills &amp; Prize (0)
                   </button>
+                )}
+                {confirmResetStats && (
+                  <div className="inline-flex items-center gap-1.5 bg-red-500/10 border border-red-500/40 rounded-xl p-1">
+                    <button
+                      type="button"
+                      disabled={resettingStats}
+                      onClick={() => void handleResetKillsAndPrizes()}
+                      className="h-8 px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                    >
+                      {resettingStats ? 'Resetting...' : 'Confirm Reset to 0'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resettingStats}
+                      onClick={() => setConfirmResetStats(false)}
+                      className="h-8 px-2.5 rounded-lg bg-zinc-900 text-zinc-300 text-[11px] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 )}
               </div>
             </div>
