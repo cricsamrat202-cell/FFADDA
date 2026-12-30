@@ -14,7 +14,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { PWAInstallButton } from './PWAInstallButton';
 
 const FF_ASSETS = {
-  hero: '/src/assets/images/ff_ingame_hero_1798594009632.jpg',
+  hero: '/src/assets/images/ff_anime_hero_1798621970552.jpg',
   squad: '/src/assets/images/ff_ingame_squad_1798594010364.jpg',
   solo: '/src/assets/images/ff_ingame_solo_1798594009416.jpg',
   quiz: '/src/assets/images/ff_ingame_quiz_1798594011873.jpg',
@@ -141,68 +141,74 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </header>
 
       <main id="top" className="flex-1">
-        {/* Vibrant Free Fire Style Hero */}
-        <section className="relative min-h-[86vh] flex items-end overflow-hidden border-b border-white/10">
-          <img
-            src={FF_ASSETS.hero}
-            alt="FF ADDA Free Fire Tournament"
-            className="absolute inset-0 w-full h-full object-cover object-center"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#060711] via-[#060711]/55 to-[#060711]/25" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#060711]/92 via-[#060711]/45 to-transparent" />
-
-          <div className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 pt-28 pb-12 sm:pb-20">
-            <div className="max-w-2xl space-y-5">
-              <h1
-                className="font-display font-extrabold uppercase tracking-tight leading-[0.92] drop-shadow-[0_6px_28px_rgba(0,0,0,0.8)]"
-                style={{ fontSize: 'clamp(3rem, 7.2vw, 5.75rem)' }}
-              >
-                <span className="text-white">Free Fire </span>
-                <span className="bg-gradient-to-r from-[#FF4500] via-[#FF8C00] to-[#FFE000] bg-clip-text text-transparent">
-                  Tournaments
-                </span>
-                {quizEnabled && (
-                  <span className="block text-[#00E5FF]">&amp; Hard Quiz</span>
-                )}
-              </h1>
-
-              <p className="text-sm sm:text-base font-bold text-white tracking-wide flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <span className="text-[#00E676]">Instant Deposit</span>
-                <span className="text-zinc-500">·</span>
-                <span className="text-[#00E5FF]">Instant Withdrawal</span>
-                <span className="text-zinc-500">·</span>
-                <span className="text-[#FFD600]">Free Tournament</span>
-                <span className="text-zinc-500">·</span>
-                <span className="text-[#FF4DA6]">Free Promocodes</span>
-              </p>
-
-              {/* Big Eye-Catching Download App CTA */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-2">
-                <PWAInstallButton variant="hero" label="Download App" />
-                <button
-                  type="button"
-                  onClick={() => onEnterArena('tournaments', null)}
-                  className="h-14 sm:h-[60px] px-7 rounded-2xl bg-[#0B0A18]/80 hover:bg-[#14122B] border-2 border-[#00E5FF]/60 hover:border-[#00E5FF] text-white font-display font-extrabold uppercase tracking-wide text-lg inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-all shadow-[0_0_24px_rgba(0,229,255,0.2)]"
-                >
-                  <span>Enter Arena</span>
-                  <ArrowRight className="w-5 h-5 text-[#00E5FF]" />
-                </button>
+        {/* Compact Framed Hero Banner + Headline */}
+        <section className="relative overflow-hidden border-b border-white/10 bg-gradient-to-b from-[#0C1026] via-[#060711] to-[#060711]">
+          <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-20 sm:pt-24 pb-10 sm:pb-14">
+            <div className="flex flex-col lg:flex-row lg:items-center gap-6 lg:gap-10">
+              {/* Compact Squad Photo Card */}
+              <div className="w-full lg:w-[46%] lg:order-2 shrink-0">
+                <div className="relative rounded-2xl overflow-hidden border border-white/15 shadow-[0_12px_40px_rgba(0,0,0,0.55)] bg-[#0B0D1B]">
+                  <img
+                    src={FF_ASSETS.hero}
+                    alt="FF ADDA Free Fire Tournament Squad"
+                    className="w-full aspect-[16/9] object-cover object-top block"
+                  />
+                </div>
               </div>
 
-              {!signedIn && (
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth(signupBonusAmount > 0 ? 'signup' : 'signin')}
-                  className="inline-flex items-center gap-1.5 text-sm font-bold text-[#FFD600] hover:text-white transition-colors pt-1 cursor-pointer"
+              {/* Headline & Big Download CTA */}
+              <div className="flex-1 lg:order-1 space-y-4 sm:space-y-5">
+                <h1
+                  className="font-display font-extrabold uppercase tracking-tight leading-[0.94]"
+                  style={{ fontSize: 'clamp(2.5rem, 6vw, 4.75rem)' }}
                 >
-                  <span>
-                    {signupBonusAmount > 0
-                      ? `Signup Bonus: ₹${signupBonusAmount}`
-                      : 'Sign In'}
+                  <span className="text-white">Free Fire </span>
+                  <span className="bg-gradient-to-r from-[#FF4500] via-[#FF8C00] to-[#FFE000] bg-clip-text text-transparent">
+                    Tournaments
                   </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
+                  {quizEnabled && (
+                    <span className="block text-[#00E5FF]">&amp; Hard Quiz</span>
+                  )}
+                </h1>
+
+                <p className="text-xs sm:text-base font-bold text-white tracking-wide flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <span className="text-[#00E676]">Instant Deposit</span>
+                  <span className="text-zinc-500">·</span>
+                  <span className="text-[#00E5FF]">Instant Withdrawal</span>
+                  <span className="text-zinc-500">·</span>
+                  <span className="text-[#FFD600]">Free Tournament</span>
+                  <span className="text-zinc-500">·</span>
+                  <span className="text-[#FF4DA6]">Free Promocodes</span>
+                </p>
+
+                {/* Big Eye-Catching Download App CTA */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+                  <PWAInstallButton variant="hero" label="Download App" />
+                  <button
+                    type="button"
+                    onClick={() => onEnterArena('tournaments', null)}
+                    className="h-14 sm:h-[60px] px-7 rounded-2xl bg-[#0B0A18]/90 hover:bg-[#14122B] border-2 border-[#00E5FF]/60 hover:border-[#00E5FF] text-white font-display font-extrabold uppercase tracking-wide text-lg inline-flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer transition-all shadow-[0_0_24px_rgba(0,229,255,0.2)]"
+                  >
+                    <span>Enter Arena</span>
+                    <ArrowRight className="w-5 h-5 text-[#00E5FF]" />
+                  </button>
+                </div>
+
+                {!signedIn && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAuth(signupBonusAmount > 0 ? 'signup' : 'signin')}
+                    className="inline-flex items-center gap-1.5 text-sm font-bold text-[#FFD600] hover:text-white transition-colors pt-0.5 cursor-pointer"
+                  >
+                    <span>
+                      {signupBonusAmount > 0
+                        ? `Signup Bonus: ₹${signupBonusAmount}`
+                        : 'Sign In'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </section>

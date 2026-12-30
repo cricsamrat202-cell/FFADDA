@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Check, Palette } from 'lucide-react';
 
-export type AppThemeId = 'ember' | 'cyber' | 'royal' | 'emerald';
+export type AppThemeId = 'crimson' | 'aurora' | 'ember' | 'cyber' | 'royal' | 'emerald';
 
 export interface ThemeOption {
   id: AppThemeId;
@@ -14,9 +14,25 @@ export interface ThemeOption {
 
 export const APP_THEMES: ThemeOption[] = [
   {
+    id: 'crimson',
+    name: 'Crimson Gold',
+    swatch: '#FF1E56',
+    accent: '#FFD600',
+    bg: '#0D060A',
+    metaTheme: '#0D060A',
+  },
+  {
+    id: 'aurora',
+    name: 'Neon Sunset',
+    swatch: '#FF2E93',
+    accent: '#00E5FF',
+    bg: '#080614',
+    metaTheme: '#080614',
+  },
+  {
     id: 'ember',
     name: 'Fire Orange',
-    swatch: '#F97316',
+    swatch: '#FF6B00',
     accent: '#A3FF12',
     bg: '#09090B',
     metaTheme: '#09090B',
@@ -24,39 +40,39 @@ export const APP_THEMES: ThemeOption[] = [
   {
     id: 'cyber',
     name: 'Cyber Blue',
-    swatch: '#06B6D4',
+    swatch: '#00D4FF',
     accent: '#38BDF8',
-    bg: '#060B14',
-    metaTheme: '#060B14',
+    bg: '#050B16',
+    metaTheme: '#050B16',
   },
   {
     id: 'royal',
     name: 'Royal Purple',
-    swatch: '#A855F7',
-    accent: '#F472B6',
-    bg: '#0B0714',
-    metaTheme: '#0B0714',
+    swatch: '#B042FF',
+    accent: '#FF4DA6',
+    bg: '#0B0617',
+    metaTheme: '#0B0617',
   },
   {
     id: 'emerald',
     name: 'Emerald Green',
-    swatch: '#10B981',
+    swatch: '#00E676',
     accent: '#A3FF12',
-    bg: '#06110D',
-    metaTheme: '#06110D',
+    bg: '#04120C',
+    metaTheme: '#04120C',
   },
 ];
 
-const THEME_STORAGE_KEY = 'ffadda_color_theme';
-const VALID_THEMES = new Set<AppThemeId>(['ember', 'cyber', 'royal', 'emerald']);
+const THEME_STORAGE_KEY = 'ffadda_color_theme_v2';
+const VALID_THEMES = new Set<AppThemeId>(['crimson', 'aurora', 'ember', 'cyber', 'royal', 'emerald']);
 
 function readInitialTheme(): AppThemeId {
-  if (typeof window === 'undefined') return 'ember';
+  if (typeof window === 'undefined') return 'crimson';
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY) as AppThemeId | null;
-    return saved && VALID_THEMES.has(saved) ? saved : 'ember';
+    return saved && VALID_THEMES.has(saved) ? saved : 'crimson';
   } catch {
-    return 'ember';
+    return 'crimson';
   }
 }
 
@@ -66,7 +82,7 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'ember',
+  theme: 'crimson',
   setTheme: () => {},
 });
 
@@ -134,7 +150,7 @@ export const ThemeSelector: React.FC<ThemeSelectorProps> = ({ compact = false, s
         {open && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-            <div className="absolute right-0 mt-1.5 z-50 w-36 rounded-xl bg-[#111115] border border-zinc-700 shadow-2xl p-1 space-y-0.5">
+            <div className="absolute right-0 mt-1.5 z-50 w-44 rounded-xl bg-[#111115] border border-zinc-700 shadow-2xl p-1 space-y-0.5">
               {APP_THEMES.map((opt) => {
                 const isSelected = theme === opt.id;
                 return (
